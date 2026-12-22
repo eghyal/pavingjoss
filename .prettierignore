@@ -1,0 +1,11 @@
+dist
+build
+node_modules
+data
+uploads
+logs
+pwa
+public
+*.db
+*.sqlite
+*.log
