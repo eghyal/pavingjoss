@@ -1,3 +1,4 @@
+import { defaultFcLoginAllowed, matchesLocalAuthVersion } from "../services/defaultFcAccounts.ts";
 import { type Request, type Response, type NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
@@ -155,17 +156,17 @@ export const populateUserSession = (req: AuthenticatedRequest, res: Response, ne
             decoded.id
               ? db
                   .prepare(
-                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash FROM users WHERE id = ? OR TRIM(username) = ? COLLATE NOCASE"
+                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash, local_auth_managed, local_auth_version FROM users WHERE id = ?"
                   )
-                  .get(decoded.id, lookupUsername)
+                  .get(decoded.id)
               : db
                   .prepare(
-                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash FROM users WHERE TRIM(username) = ? COLLATE NOCASE"
+                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash, local_auth_managed, local_auth_version FROM users WHERE TRIM(username) = ? COLLATE NOCASE"
                   )
                   .get(lookupUsername)
           ) as any;
 
-          if (user && (user.status === "APPROVED" || !user.status || user.status === "ACTIVE")) {
+          if (user && defaultFcLoginAllowed(user) && matchesLocalAuthVersion(user, decoded.auth_version) && (user.status === "APPROVED" || !user.status || user.status === "ACTIVE")) {
             const sanitizedUser: AuthenticatedUser = {
               id: user.id,
               username: user.username,

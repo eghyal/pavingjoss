@@ -1,14 +1,13 @@
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import db from "../db/database.ts";
 import { type AuthenticatedRequest } from "../middleware/auth.ts";
 import { canUserApproveDepartment, normalizeDepartmentToRole } from "../constants/rbac.ts";
+import { dataDirectory } from "../config/storagePaths.ts";
 
-export const STORAGE_DIR = "/tmp/workspace_docs";
-try {
-  fs.mkdirSync(STORAGE_DIR, { recursive: true });
-} catch (_) {}
+export const STORAGE_DIR = path.join(dataDirectory, "workspace-docs");
 
 // Ensure workspace_documents, document_sequences, versions, events, and locks tables exist
 export function initWorkspaceTable() {
@@ -216,22 +215,36 @@ export function recordDocumentEvent(params: {
   return eventId;
 }
 
-export function saveDocxArtifactToDisk(docId: string, version: number, buffer: Uint8Array): string {
-  const fileName = `${docId}_v${version}.docx`;
-  const filePath = path.join(STORAGE_DIR, fileName);
+function saveWorkspaceArtifact(
+  docId: string,
+  version: number,
+  buffer: Uint8Array,
+  extension: "docx" | "pdf",
+): string {
+  fs.mkdirSync(STORAGE_DIR, { recursive: true, mode: 0o700 });
+  const name = `${encodeURIComponent(docId)}_v${version}_${randomUUID()}.${extension}`;
+  const filePath = path.join(STORAGE_DIR, name);
+  const partial = `${filePath}.partial`;
   try {
-    fs.writeFileSync(filePath, Buffer.from(buffer));
-  } catch (_) {}
+    fs.writeFileSync(partial, buffer, { flag: "wx", mode: 0o600 });
+    fs.renameSync(partial, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(partial, { force: true });
+    } catch (cleanupError) {
+      console.warn("[Workspace] Could not remove an incomplete artifact.", cleanupError);
+    }
+    throw error;
+  }
   return filePath;
 }
 
+export function saveDocxArtifactToDisk(docId: string, version: number, buffer: Uint8Array): string {
+  return saveWorkspaceArtifact(docId, version, buffer, "docx");
+}
+
 export function savePdfArtifactToDisk(docId: string, version: number, buffer: Uint8Array): string {
-  const fileName = `${docId}_v${version}.pdf`;
-  const filePath = path.join(STORAGE_DIR, fileName);
-  try {
-    fs.writeFileSync(filePath, Buffer.from(buffer));
-  } catch (_) {}
-  return filePath;
+  return saveWorkspaceArtifact(docId, version, buffer, "pdf");
 }
 
 // Strict Zod Schema for Document Payload Validation (P0-06)

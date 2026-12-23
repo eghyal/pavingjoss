@@ -10,6 +10,7 @@ export interface ApiResponse<T = any> {
   status?: number;
   isStarting?: boolean;
   rateLimited?: boolean;
+  retryAfterMs?: number;
   aborted?: boolean;
 }
 
@@ -587,6 +588,14 @@ export const apiFetch = async <T = any>(
         suppressUnauthorizedEvent: isAuthCredentialEndpoint,
         sentToken: authToken,
       });
+      if (res.status === 429) {
+        const retryAfter = res.headers.get("retry-after");
+        const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : NaN;
+        const milliseconds = Number.isFinite(seconds)
+          ? seconds * 1000
+          : retryAfter ? Date.parse(retryAfter) - Date.now() : NaN;
+        if (Number.isFinite(milliseconds)) parsedRes.retryAfterMs = Math.max(0, milliseconds);
+      }
 
       // Exponential Backoff with jitter + shared cooldown for Rate Limits (429 / Rate exceeded / RESOURCE_EXHAUSTED)
       if ((parsedRes.rateLimited || res.status === 429) && rateLimitRetries > 0) {

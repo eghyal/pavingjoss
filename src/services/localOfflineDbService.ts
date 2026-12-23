@@ -50,8 +50,8 @@ export class ERPlocalDB extends Dexie {
   inventory!: Table<InventoryItem, string>;
   syncMetadata!: Table<SyncMetadata, string>;
 
-  constructor() {
-    super("ERP_LocalFirstDB");
+  constructor(name = "ERP_LocalFirstDB") {
+    super(name);
     this.version(2).stores({
       notifications: "id, type, timestamp, isRead",
       offlineActions: "++id, entity, action, status, timestamp",
@@ -60,34 +60,22 @@ export class ERPlocalDB extends Dexie {
       syncMetadata: "key, lastSync",
     });
 
-    // Version 3: One-time purge of orphaned/zombie local rows left by earlier sync bugs
-    this.version(3)
-      .stores({
-        notifications: "id, type, timestamp, isRead",
-        offlineActions: "++id, entity, action, status, timestamp",
-        customers: "id, name, syncStatus, lastModified",
-        inventory: "id, sku, name, syncStatus, lastModified",
-        syncMetadata: "key, lastSync",
-      })
-      .upgrade(async (tx) => {
-        await tx.table("customers").clear();
-        await tx.table("inventory").clear();
-        await tx.table("offlineActions").where("status").notEqual("pending").delete();
-      });
+    this.version(3).stores({});
   }
 }
 
 export const localDb = new ERPlocalDB();
+
+export function getErpOfflineScope(userId: string | number, epoch: string | null): string {
+  return JSON.stringify([window.location.origin, epoch, userId]);
+}
 
 export async function clearAllLocalErpCaches(options?: {
   clearDrafts?: boolean;
   clearNotifications?: boolean;
 }): Promise<void> {
   try {
-    await localDb.customers.clear();
-    await localDb.inventory.clear();
-    await localDb.offlineActions.clear();
-    await localDb.syncMetadata.clear();
+    // Legacy records lack a verified owner. Keep them available for reconciliation.
     if (options?.clearNotifications) {
       await localDb.notifications.clear();
     }

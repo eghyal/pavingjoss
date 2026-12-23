@@ -1,3 +1,5 @@
+import { getAppOrigin } from "../config/appOrigin.ts";
+import { defaultFcLoginAllowed } from "../services/defaultFcAccounts.ts";
 import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../services/production/commandReceiptService.ts";
 import { mobilePushEnabled } from "../services/mobilePushService.ts";
 import { Router, type NextFunction, type Response } from "express";
@@ -114,13 +116,13 @@ mobileRouter.post("/api/mobile/auth/login", async (req, res) => {
     const user = db
       .prepare(
         `SELECT id, username, password as hashed_password, role, level, name, status,
-                employee_no, work_center_id, contract_type, join_date
+                employee_no, work_center_id, contract_type, join_date, local_auth_managed, local_auth_version
          FROM users
          WHERE TRIM(username) = ? COLLATE NOCASE OR TRIM(name) = ? COLLATE NOCASE`,
       )
       .get(username, username) as any;
 
-    if (!user) {
+    if (!user || !defaultFcLoginAllowed(user)) {
       return res.status(401).json({ error: "Username atau password tidak valid" });
     }
 
@@ -180,6 +182,7 @@ mobileRouter.post("/api/mobile/auth/login", async (req, res) => {
     const token = jwt.sign(
       {
         id: user.id,
+        auth_version: user.local_auth_version,
         username: user.username,
         role: user.role,
         level: user.level,
@@ -191,6 +194,8 @@ mobileRouter.post("/api/mobile/auth/login", async (req, res) => {
     );
 
     delete user.hashed_password;
+    delete user.local_auth_managed;
+    delete user.local_auth_version;
 
     res.json({
       success: true,
@@ -1236,7 +1241,7 @@ mobileRouter.get("/api/mobile/blueprint", (_req, res) => {
     project_name: "Paving Joss Mobile App (Android & iOS)",
     architecture:
       "Flutter Android and iOS app connected to the ERP through REST and Socket.IO",
-    api_origin: process.env.APP_URL || null,
+    api_origin: getAppOrigin(),
     database_parity: {
       shared_with_web_erp: true,
       primary_sqlite_db: "data/erp.db",

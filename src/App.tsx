@@ -23,6 +23,7 @@ import { LanguageProvider } from "@/shared/contexts/LanguageContext";
 import { LenisRootProvider } from "@/shared/contexts/SmoothScrollContext";
 import { AttendanceReminder } from "@/shared/components/AttendanceReminder";
 import { useOfflineSyncStore } from "@/stores/offlineSyncStore";
+import { getErpOfflineScope } from "@/services/localOfflineDbService";
 
 // Helper to handle dynamic chunk load retries when Vite updates bundles
 function lazyRetry<T extends React.ComponentType<any>>(
@@ -1149,13 +1150,12 @@ function PageTitleManager() {
 }
 
 function OfflineSyncManager() {
-  const { user, isAuthChecking } = useAuth();
+  const { user, isAuthChecking, datasetEpoch } = useAuth();
   const { loadQueue, setOfflineStatus, setScope } = useOfflineSyncStore();
 
   useEffect(() => {
-    const epoch = localStorage.getItem("erp_db_reset_epoch");
     setScope(!isAuthChecking && user?.id
-      ? JSON.stringify([window.location.origin, epoch, user.id])
+      ? getErpOfflineScope(user.id, datasetEpoch)
       : null);
     void loadQueue()
       .then(() => setOfflineStatus(!navigator.onLine))
@@ -1170,7 +1170,7 @@ function OfflineSyncManager() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [isAuthChecking, loadQueue, setOfflineStatus, setScope, user?.id]);
+  }, [datasetEpoch, isAuthChecking, loadQueue, setOfflineStatus, setScope, user?.id]);
   
   return null;
 }

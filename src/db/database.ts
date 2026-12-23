@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { dataDirectory } from "../config/storagePaths.ts";
 import { safeExec, runAllMigrations, runPostTableMigrations } from "./migrations/runner.ts";
 import { initAttendanceDb } from "./migrations/06_hris.ts";
+import { DEFAULT_FC_ACCOUNTS } from "../services/defaultFcAccounts.ts";
 import { registerServerDailyPinHooks } from "../utils/auth.ts";
 
 // Tentukan direktori penyimpanan lokal untuk database (agar data aman dari script/kode)
@@ -72,30 +73,6 @@ export function seedMasterBaseline(targetDb: any = db) {
   try {
     if (process.env.NODE_ENV !== "production") {
       // Local fixtures never create production accounts. - 100% Bcrypt Hashes Only
-      const baselineExecs = [
-        {
-          id: "MASTER-1",
-          username: "Eghy",
-          role: "FC",
-          level: "MANAGER",
-          name: "Eghy Al Vandi",
-        },
-        {
-          id: "MASTER-2",
-          username: "Ludy",
-          role: "FC",
-          level: "MANAGER",
-          name: "Bachtiar Ludy",
-        },
-        {
-          id: "admin",
-          username: "admin",
-          role: "FC",
-          level: "MANAGER",
-          name: "System Admin",
-        },
-      ];
-
       const findExistingUserStmt = targetDb.prepare(`
         SELECT id FROM users WHERE LOWER(TRIM(username)) = LOWER(?)
       `);
@@ -103,10 +80,10 @@ export function seedMasterBaseline(targetDb: any = db) {
         INSERT OR IGNORE INTO users (id, username, password, role, level, name, status, is_approved)
         VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', 1)
       `);
-      for (const exec of baselineExecs) {
+      for (const exec of DEFAULT_FC_ACCOUNTS) {
         const existing = findExistingUserStmt.get(exec.username);
         if (!existing) {
-          userStmt.run(exec.id, exec.username, bcrypt.hashSync(randomUUID(), 10), exec.role, exec.level, exec.name);
+          userStmt.run(exec.id, exec.username, bcrypt.hashSync(randomUUID(), 10), "FC", "MANAGER", exec.name);
         }
         targetDb.prepare(
           `INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES ('THREAD-GENERAL', ?)`,
@@ -566,6 +543,7 @@ const CDC_EXCLUDED_TABLES = new Set([
   "shop_guest_order_access",
   "shop_payment_proof_owners",
   "domain_command_receipts",
+  "maintenance_pin_attempts",
   "mobile_push_devices",
   "visitor_activities",
   "erp_pitr_backups",
@@ -707,7 +685,7 @@ export function installHybridCdcTriggers(targetDb: any = db): number {
         // Split large rows into JSON objects below SQLite's argument limit.
         // json_group_object preserves SQL NULL values in the complete payload.
         const exportColumns = columns.filter(({ name }) =>
-          !/password|\bpin\b|pin_hash|private_key|secret|authorization|(^|_)token($|_)/i.test(name));
+          !/^local_auth_|password|\bpin\b|pin_hash|private_key|secret|authorization|(^|_)token($|_)/i.test(name));
         const objects = [];
         for (let offset = 0; offset < exportColumns.length; offset += 60) {
           const args = exportColumns.slice(offset, offset + 60)

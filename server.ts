@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import path from "path";
+import { getAppOrigin } from "./src/config/appOrigin.ts";
 import { dataDirectory, uploadsDirectory } from "./src/config/storagePaths.ts";
 import fs from "fs";
 import cookieParser from "cookie-parser";
@@ -40,6 +41,7 @@ import { inventoryRouter } from "./src/routes/inventoryRoutes.ts";
 import { warehouseLocationsRouter } from "./src/routes/warehouse/warehouseLocationsRoutes.ts";
 import migrationRouter from "./src/routes/migrationRoutes.ts";
 import { router as productionRouter } from "./src/routes/productionRoutes.ts";
+import { ensureQcProcessTables } from "./src/routes/production/processQcRoutes.ts";
 import { router as projectsRouter } from "./src/routes/projectsRoutes.ts";
 import { purchasingRouter } from "./src/routes/purchasingRoutes.ts";
 import { salesRouter } from "./src/routes/salesRoutes.ts";
@@ -78,10 +80,13 @@ let databaseReady = false;
 try {
   initDb();
   ensureStampTables();
+  ensureQcProcessTables();
   sqliteDb.prepare("SELECT work_minutes, approval_status FROM attendance_db.hr_attendances LIMIT 0").all();
   sqliteDb.prepare("SELECT shipping_address, recipient_contact FROM delivery_notes LIMIT 0").all();
   sqliteDb.prepare("SELECT source_workspace_doc_id FROM stamped_documents LIMIT 0").all();
   sqliteDb.prepare("SELECT preferred_supplier_id FROM pr_items LIMIT 0").all();
+  sqliteDb.prepare("SELECT project_id, bop_id, disposition FROM qc_bop_inspections LIMIT 0").all();
+  sqliteDb.prepare("SELECT status, replacement_pr_id, replacement_pr_number FROM qc_ncr_logs LIMIT 0").all();
   sqliteDb.prepare("SELECT handover_id FROM (SELECT id AS handover_id FROM production_shift_handovers) LIMIT 0").all();
   databaseReady = true;
   console.log("[Server] SQLite database initialized successfully.");
@@ -91,9 +96,10 @@ try {
 
 function validateManagedHosting() {
   if (process.env.ERP_MANAGED_HOSTING !== "true") return;
-  const origin = new URL(process.env.APP_URL || "");
-  if (origin.protocol !== "https:" || origin.origin !== process.env.APP_URL) {
-    throw new Error("APP_URL must be the canonical HTTPS origin.");
+  const configuredOrigin = getAppOrigin();
+  const origin = URL.parse(configuredOrigin ?? "");
+  if (!origin || origin.protocol !== "https:" || origin.origin !== configuredOrigin) {
+    throw new Error("APP_URL or the Render service URL must be a canonical HTTPS origin.");
   }
   if (!process.env.DB_DIR || !path.isAbsolute(process.env.DB_DIR)) {
     throw new Error("DB_DIR must point to an absolute persistent disk path.");

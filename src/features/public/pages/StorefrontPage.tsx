@@ -533,13 +533,20 @@ export default function Shop() {
     setIsCheckoutOpen(true);
   };
 
-  const handleOrderPlaced = (orderData: any) => {
+  const handleOrderPlaced = (orderData: any, recovered = false) => {
     if (orderData?.order_number) {
       rememberOrderNumber(orderData.order_number);
     }
+    setIsCheckoutOpen(false);
+    if (recovered) {
+      setTrackingOrderNumber(orderData.order_number);
+      setIsTrackingOpen(true);
+      showToast("Pesanan sebelumnya ditemukan. Isi keranjang tetap tersimpan.", "success");
+      fetchCustomerOrders(customer);
+      return;
+    }
     setLastPlacedOrder(orderData);
     clearCart();
-    setIsCheckoutOpen(false);
     setIsSuccessOpen(true);
     fetchCustomerOrders(customer);
   };

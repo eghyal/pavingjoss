@@ -1,3 +1,4 @@
+import { defaultFcLoginAllowed, isDefaultFcUsername } from "../services/defaultFcAccounts.ts";
 import { ERP_DEPARTMENT_OPTIONS } from "../constants/rbac.ts";
 import jwt from "jsonwebtoken";
 import { Router } from "express";
@@ -47,11 +48,11 @@ router.post(["/api/auth/login", "/login"], async (req, res) => {
 
     const user = db
       .prepare(
-        "SELECT id, username, password as hashed_password, role, level, name, status, avatar_url, daily_auth_pin_hash FROM users WHERE TRIM(username) = ? COLLATE NOCASE OR TRIM(name) = ? COLLATE NOCASE",
+        "SELECT id, username, password as hashed_password, role, level, name, status, avatar_url, daily_auth_pin_hash, local_auth_managed, local_auth_version FROM users WHERE TRIM(username) = ? COLLATE NOCASE OR TRIM(name) = ? COLLATE NOCASE",
       )
       .get(username, username) as any;
 
-    if (!user) {
+    if (!user || !defaultFcLoginAllowed(user)) {
       return res.status(401).json({ error: "Invalid username or password" });
     }
 
@@ -101,6 +102,7 @@ router.post(["/api/auth/login", "/login"], async (req, res) => {
     const token = jwt.sign(
       {
         id: user.id,
+        auth_version: user.local_auth_version,
         username: user.username,
         role: user.role,
         level: user.level,
@@ -131,6 +133,8 @@ router.post(["/api/auth/login", "/login"], async (req, res) => {
     const hasDailyPin = Boolean(user.daily_auth_pin_hash);
     delete user.hashed_password;
     delete user.daily_auth_pin_hash;
+    delete user.local_auth_managed;
+    delete user.local_auth_version;
     res.json({
       success: true,
       user: {
@@ -345,6 +349,10 @@ router.post(["/api/auth/register", "/register"], async (req, res) => {
 
     if (!username || !password) {
       return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    if (isDefaultFcUsername(username)) {
+      return res.status(400).json({ error: "Username is unavailable." });
     }
 
     const requestedRole = (role || "STAFF").toString().trim().toUpperCase();

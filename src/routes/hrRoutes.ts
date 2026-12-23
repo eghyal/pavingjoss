@@ -1997,7 +1997,12 @@ export const hrRouter = Router();
           const updatedRole = role || targetUser.role;
           const updatedLevel = level || targetUser.level || "STAFF";
           const updatedStatus = status || targetUser.status || "APPROVED";
-          const isApproved = updatedStatus === "APPROVED" ? 1 : 0;
+          const isApproved = updatedStatus === "APPROVED" ||
+            (targetUser.local_auth_managed === 1 && updatedStatus === "ACTIVE") ? 1 : 0;
+          if (targetUser.local_auth_managed === 1 &&
+              (updatedRole !== "FC" || updatedLevel !== "MANAGER" || !isApproved || password)) {
+            return res.status(409).json({ error: "Default FC accounts are managed by local provisioning." });
+          }
           const updatedEmpNo =
             employee_no !== undefined ? String(employee_no).trim() : targetUser.employee_no;
           const updatedNik =

@@ -34,6 +34,15 @@ describe("offlineSyncStore", () => {
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("honors the persisted Retry-After across a second drain", async () => {
+    apiFetch.mockResolvedValue({ ok: false, status: 429, retryAfterMs: 30_000 });
+    await useOfflineSyncStore.getState().syncPendingRequests();
+    await useOfflineSyncStore.getState().loadQueue();
+    expect(urls()).toEqual(["/a", "/b"]);
+    await useOfflineSyncStore.getState().syncPendingRequests();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
   it("menyimpan penolakan permanen untuk ditinjau, bukan membuangnya", async () => {
     apiFetch.mockResolvedValueOnce({ ok: false, status: 422, error: "Qty salah" }).mockResolvedValueOnce({ ok: true, status: 200, data: { success: true } });
     await useOfflineSyncStore.getState().syncPendingRequests();
@@ -85,5 +94,23 @@ describe("offlineSyncStore", () => {
     expect(useOfflineSyncStore.getState().failedQueue).toMatchObject([{ url: "/a" }]);
     await useOfflineSyncStore.getState().syncPendingRequests();
     expect(apiFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not reclaim an active send when Web Locks are unavailable", async () => {
+    let acknowledge!: (result: unknown) => void;
+    apiFetch.mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }));
+    apiFetch.mockResolvedValue({ ok: true, data: { success: true }, status: 200 });
+    const firstTab = useOfflineSyncStore.getState().syncPendingRequests();
+    try {
+      await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+      useOfflineSyncStore.setState({ isSyncing: false });
+      await useOfflineSyncStore.getState().syncPendingRequests();
+      expect(apiFetch).toHaveBeenCalledTimes(1);
+      expect(useOfflineSyncStore.getState().failedQueue).toEqual([]);
+    } finally {
+      acknowledge?.({ ok: true, data: { success: true }, status: 200 });
+      await firstTab;
+    }
+    expect(urls()).toEqual([]);
   });
 });

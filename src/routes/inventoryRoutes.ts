@@ -1313,9 +1313,9 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
       },
     );
 
-    // Get Inventory (Comprehensive items & stock ledger)
+    // Inventory and its compatibility alias use the same valuation and stock projection.
     inventoryRouter.get(
-      "/api/inventory",
+      ["/api/inventory", "/api/inventory/full"],
       requireRole(["PRODUCTION", "PPIC", "QA_QC", "WAREHOUSE", "ENGINEERING", "PURCHASING", "SALES", "FINANCE", "HR", "MAINTENANCE", "FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR"]),
       (req, res) => {
         try {
@@ -1330,49 +1330,21 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
                COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
                COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
-               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
-               CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
-               (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count
-        FROM items i
-        LEFT JOIN inventory inv ON i.id = inv.item_id
-        WHERE i.deleted_at IS NULL
-        ORDER BY i.item_code ASC
-      `,
-            )
-            .all();
-          res.json(items);
-        } catch (error) {
-          console.error(error);
-          res.status(500).json({ error: "Failed to fetch inventory" });
-        }
-      },
-    );
-
-    // Alias for /api/inventory/full
-    inventoryRouter.get(
-      "/api/inventory/full",
-      requireRole(["PRODUCTION", "PPIC", "QA_QC", "WAREHOUSE", "ENGINEERING", "PURCHASING", "SALES", "FINANCE", "HR", "MAINTENANCE", "FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR"]),
-      (req, res) => {
-        try {
-          const items = db
-            .prepare(
-              `
-        SELECT i.*, 
-               COALESCE(inv.physical_qty, COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0), 0) as physical_qty,
-               COALESCE(inv.reserved_qty, COALESCE(inv.allocated_stock, 0), 0) as reserved_qty,
-               COALESCE(inv.available_qty, COALESCE(inv.free_stock, 0), 0) as available_qty,
-               COALESCE(inv.free_stock, 0) as free_stock, 
-               COALESCE(inv.allocated_stock, 0) as allocated_stock,
-               COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
-               COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
-               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
-               CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
+               COALESCE(quote.unit_price, 0) as ssot_unit_price,
+               CASE WHEN quote.supplier_id IS NULL THEN 1 ELSE 0 END as is_rfq,
+               quote.updated_at as price_as_of,
+               (SELECT MAX(isp.updated_at) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as latest_supplier_quote_at,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count,
                (SELECT COUNT(DISTINCT pb.project_id) FROM boms pb WHERE pb.item_id = i.id) as bom_projects_count
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
+        LEFT JOIN item_supplier_prices quote
+          ON quote.item_id = i.id AND quote.supplier_id = (
+            SELECT isp.supplier_id FROM item_supplier_prices isp
+            WHERE isp.item_id = i.id AND isp.unit_price > 0
+            ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price, isp.supplier_id
+            LIMIT 1
+          )
         WHERE i.deleted_at IS NULL
         ORDER BY i.item_code ASC
       `,

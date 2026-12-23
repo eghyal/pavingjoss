@@ -215,8 +215,8 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("region", { name: "Global music mini-bar" })).toBeTruthy();
+      expect(audioPlayMock).toHaveBeenCalled();
     });
-    expect(audioPlayMock).toHaveBeenCalled();
 
     const pauseCountBeforeLeave = audioPauseMock.mock.calls.length;
     await act(async () => {

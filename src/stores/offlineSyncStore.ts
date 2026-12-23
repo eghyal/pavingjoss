@@ -10,6 +10,8 @@ interface OfflineEvent {
   timestamp: number;
   error?: string;
   sentWithoutReceipt?: boolean;
+  lease?: { attempt: string; expiresAt: number };
+  retryNotBeforeMs?: number;
 }
 
 interface StoredQueue {
@@ -35,6 +37,8 @@ function emptyQueue(): StoredQueue {
 function storageKey(scope: string): string {
   return `erp-field-outbox:${scope}`;
 }
+
+const sendLeaseMs = 120_000;
 
 async function changeQueue(
   scope: string,
@@ -95,64 +99,81 @@ export const useOfflineSyncStore = create<OfflineSyncState>((set, getState) => (
       set({ isSyncing: true });
       try {
         const current = await get<StoredQueue>(storageKey(scope));
-        for (const event of current?.syncQueue ?? []) {
+        for (const pending of current?.syncQueue ?? []) {
           if (getState().scope !== scope || getState().isOffline) break;
-          const durable = event.url === "/api/production/terminal/daily-records";
+          const attempt = crypto.randomUUID();
+          const now = Date.now();
+          const durable = pending.url === "/api/production/terminal/daily-records";
+          let alreadySent = false;
+          const claimedQueue = await changeQueue(scope, (queue) => ({
+            ...queue,
+            syncQueue: queue.syncQueue.map((entry) => {
+              if (entry.id !== pending.id || (entry.lease && entry.lease.expiresAt > now) ||
+                  (entry.retryNotBeforeMs ?? 0) > now) return entry;
+              alreadySent = entry.sentWithoutReceipt === true;
+              return {
+                ...entry,
+                sentWithoutReceipt: !durable,
+                lease: { attempt, expiresAt: now + sendLeaseMs },
+              };
+            }),
+          }));
+          const event = claimedQueue.syncQueue.find((entry) =>
+            entry.id === pending.id && entry.lease?.attempt === attempt);
+          if (!event) break;
+          const release = (keepAmbiguous: boolean, retryNotBeforeMs?: number) => changeQueue(scope, (queue) => ({
+            ...queue,
+            syncQueue: queue.syncQueue.map((entry) =>
+              entry.id === event.id && entry.lease?.attempt === attempt
+                ? { ...entry, lease: undefined, sentWithoutReceipt: keepAmbiguous, retryNotBeforeMs }
+                : entry),
+          }));
+          if (getState().scope !== scope || getState().isOffline) {
+            await release(alreadySent);
+            break;
+          }
           const reviewMessage = "Hasil belum dikonfirmasi. Periksa ERP sebelum mengirim kembali.";
-          let error = event.sentWithoutReceipt && !durable ? reviewMessage : undefined;
+          let error = alreadySent && !durable ? reviewMessage : undefined;
           if (!error) {
-            if (!durable) {
-              await changeQueue(scope, (queue) => ({
-                ...queue,
-                syncQueue: queue.syncQueue.map((entry) => entry.id === event.id
-                  ? { ...entry, sentWithoutReceipt: true }
-                  : entry),
-              }));
-              if (getState().scope !== scope || getState().isOffline) {
-                await changeQueue(scope, (queue) => ({
-                  ...queue,
-                  syncQueue: queue.syncQueue.map((entry) => entry.id === event.id
-                    ? { ...entry, sentWithoutReceipt: false }
-                    : entry),
-                }));
-                break;
-              }
-            }
             const result = await apiFetch(event.url, {
               method: event.method,
               body: JSON.stringify(event.body),
+              idempotencyKey: event.id,
               headers: { "Idempotency-Key": event.id },
-            });
+            }, "", 0, 0, 0);
             const data = result.data;
             const acknowledged = result.ok && data && typeof data === "object" &&
               data.success !== false && data.ok !== false &&
-              (data.success === true || data.ok === true);
+              (data.success === true || data.ok === true) &&
+              (!durable || (typeof data.record?.id === "string" && data.record.id &&
+                data.record.idempotency_key === event.id));
             if (!acknowledged) {
               if (result.status === 401 || result.status === 429) {
-                if (!durable) {
-                  await changeQueue(scope, (queue) => ({
-                    ...queue,
-                    syncQueue: queue.syncQueue.map((entry) => entry.id === event.id
-                      ? { ...entry, sentWithoutReceipt: false }
-                      : entry),
-                  }));
-                }
+                await release(false, result.status === 429 ? Date.now() + (result.retryAfterMs ?? 5_000) : undefined);
                 break;
               }
               if (result.ok || !result.status || result.status >= 500 || [408, 425].includes(result.status)) {
-                if (durable) break;
+                if (durable) {
+                  await release(false);
+                  break;
+                }
                 error = reviewMessage;
               } else {
                 error = result.error || `HTTP ${result.status}`;
               }
             }
           }
-          const next = await changeQueue(scope, (queue) => ({
-            syncQueue: queue.syncQueue.filter((entry) => entry.id !== event.id),
-            failedQueue: !error || queue.failedQueue.some((entry) => entry.id === event.id)
-              ? queue.failedQueue
-              : [...queue.failedQueue, { ...event, error }],
-          }));
+          const next = await changeQueue(scope, (queue) => {
+            const match = (entry: OfflineEvent) =>
+              entry.id === event.id && entry.lease?.attempt === attempt;
+            if (!queue.syncQueue.some(match)) return queue;
+            return {
+              syncQueue: queue.syncQueue.filter((entry) => !match(entry)),
+              failedQueue: !error || queue.failedQueue.some((entry) => entry.id === event.id)
+                ? queue.failedQueue
+                : [...queue.failedQueue, { ...event, lease: undefined, error }],
+            };
+          });
           if (getState().scope === scope) set(next);
         }
       } catch (error) {

@@ -53,7 +53,7 @@ import {
 } from "@/features/inventory/components/StockTable";
 import { isValidDailyAuthKey } from "@/utils/auth";
 import { AuthorizeDocModal } from "@/shared/erp/AuthorizeDocModal";
-import { useInventoryLocal } from "@/hooks/useInventoryLocal";
+import { useErpReadProjection } from "@/hooks/useErpReadProjection";
 import { AddItemModal } from "@/features/inventory/components/AddItemModal";
 import { EditItemModal } from "@/features/inventory/components/EditItemModal";
 import { StockAdjustModal } from "@/features/inventory/components/StockAdjustModal";
@@ -117,13 +117,12 @@ export default function Warehouse() {
   }, [searchParams, isWarehouseFullAccess, isQaQcUser, isRestrictedStockOnly, activeTab]);
 
   const {
-    inventory: localInventory,
+    rows: inventory,
     isLoading,
-    removeLocalInventoryItem,
+    removeLocal: removeLocalInventoryItem,
     refreshCloud,
     syncError,
-  } = useInventoryLocal(user);
-  const inventory = (localInventory || []) as unknown as WarehouseInventoryItem[];
+  } = useErpReadProjection<WarehouseInventoryItem>("inventory");
 
   const [movements, setMovements] = useState<any[]>([]);
   const [movementPage, setMovementPage] = useState(0);

@@ -70,7 +70,7 @@ const ALL_ERP_ROLES = ERP_DEPARTMENT_OPTIONS.map((d) => ({
 }));
 
 export default function ManageAccounts() {
-  const { user } = useAuth();
+  const { user, token, recordDatasetEpoch } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [pendingAccounts, setPendingAccounts] = useState<Account[]>([]);
@@ -87,12 +87,20 @@ export default function ManageAccounts() {
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("ALL");
 
+  const [maintenancePin, setMaintenancePin] = useState("");
+  const maintenancePinRef = React.useRef("");
+  const clearMaintenancePin = () => {
+    maintenancePinRef.current = "";
+    setMaintenancePin("");
+  };
+
   // Confirmation Modal State
   const [confirmModal, setConfirmModal] = useState<{
     isOpen: boolean;
     title: string;
     message: string;
-    onConfirm: () => void;
+    onConfirm: () => void | Promise<void>;
+    requiresPin?: boolean;
   }>({
     isOpen: false,
     title: "",
@@ -750,10 +758,31 @@ export default function ManageAccounts() {
         title={confirmModal.title}
         message={confirmModal.message}
         onConfirm={confirmModal.onConfirm}
-        onCancel={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+        onCancel={() => {
+          clearMaintenancePin();
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        }}
         confirmText={confirmModal.title.includes("Reset") ? "Reset" : "Delete"}
         isDestructive
-      />
+      >
+        {confirmModal.requiresPin && (
+          <label className="block text-sm font-medium">
+            Daily PIN
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              autoComplete="off"
+              value={maintenancePin}
+              onChange={(event) => {
+                const digits = event.target.value.replace(/[^0-9]/g, "").slice(0, 6);
+                maintenancePinRef.current = digits;
+                setMaintenancePin(digits);
+              }}
+            />
+          </label>
+        )}
+      </ConfirmModal>
 
       {/* Danger Zone */}
       {hasGodMode(user) && (
@@ -779,50 +808,49 @@ export default function ManageAccounts() {
                 setConfirmModal({
                   isOpen: true,
                   title: "Full Factory Reset",
+                  requiresPin: true,
                   message:
                     "CRITICAL: This will permanently delete ALL transactional, master, and HR data from the entire system. ONLY user accounts will remain. This action is IRREVERSIBLE. Are you absolutely certain?",
                   onConfirm: async () => {
+                    const pin = maintenancePinRef.current;
+                    if (!/^\d{6}$/.test(pin)) {
+                      showToast("Masukkan enam digit Daily PIN.", "error");
+                      return;
+                    }
                     try {
+                      if (!token) throw new Error("Masuk kembali untuk mengotorisasi pemeliharaan.");
+                      const headers = { Authorization: `Bearer ${token}` };
                       const resFactory = await apiFetch(
                         "/api/admin/reset-factory",
-                        { method: "POST", body: JSON.stringify({ confirm: "RESET_FACTORY" }) },
+                        { method: "POST", headers, body: JSON.stringify({ confirm: "RESET_FACTORY", pin }) },
                         user?.username,
+                        0, 0, 0,
                       );
-                      if (!resFactory.ok) throw new Error(resFactory.error || "Factory reset failed");
+                      if (!resFactory.ok || resFactory.data?.success !== true) {
+                        throw new Error(resFactory.error || "Hasil reset ERP belum dapat dikonfirmasi.");
+                      }
+                      if (resFactory.data?.dbResetEpoch != null) {
+                        recordDatasetEpoch(String(resFactory.data.dbResetEpoch));
+                      }
+                      await clearAllLocalErpCaches({ clearDrafts: true, clearNotifications: true });
                       const resHr = await apiFetch(
                         "/api/admin/reset-hris",
-                        { method: "POST", body: JSON.stringify({ confirm: "RESET_HRIS" }) },
+                        { method: "POST", headers, body: JSON.stringify({ confirm: "RESET_HRIS", pin }) },
                         user?.username,
+                        0, 0, 0,
                       );
-
-                      if (resFactory.ok && resHr.ok) {
-                        await clearAllLocalErpCaches({
-                          clearDrafts: true,
-                          clearNotifications: true,
-                        });
-                        const nextEpoch = (resFactory.data as any)?.dbResetEpoch;
-                        if (nextEpoch !== undefined && nextEpoch !== null) {
-                          localStorage.setItem(
-                            "erp_db_reset_epoch",
-                            String(nextEpoch),
-                          );
-                        }
-                        showToast(
-                          "Full Factory reset successful. System is now clean.",
-                          "success",
-                        );
-                        setTimeout(() => window.location.reload(), 1200);
-                      } else {
-                        showToast(
-                          resFactory.error ||
-                            resHr.error ||
-                            "Failed to perform reset",
-                          "error",
-                        );
+                      if (!resHr.ok || resHr.data?.success !== true) {
+                        throw new Error("ERP sudah direset. Periksa status reset HRIS sebelum melanjutkan.");
                       }
-                    } catch (_e) {
-                      showToast("Error performing reset", "error");
+                      if (resHr.data?.dbResetEpoch != null) {
+                        recordDatasetEpoch(String(resHr.data.dbResetEpoch));
+                      }
+                      showToast("Reset ERP dan HRIS selesai.", "success");
+                      setTimeout(() => window.location.reload(), 1200);
+                    } catch (error) {
+                      showToast(error instanceof Error ? error.message : "Reset gagal.", "error");
                     } finally {
+                      clearMaintenancePin();
                       setConfirmModal((prev) => ({ ...prev, isOpen: false }));
                     }
                   },

@@ -49,6 +49,8 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   isAuthChecking: boolean;
+  datasetEpoch: string | null;
+  recordDatasetEpoch: (epoch: string) => void;
   dailyAuthKey: string;
   login: (userData: User, authToken?: string, dailyAuthKey?: string) => void;
   logout: () => void;
@@ -96,6 +98,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       return false;
     }
   });
+  const [datasetEpoch, setDatasetEpoch] = useState(() => {
+    try {
+      return localStorage.getItem("erp_db_reset_epoch");
+    } catch {
+      return null;
+    }
+  });
+  const epochRef = useRef(datasetEpoch);
+  const recordDatasetEpoch = useCallback((epoch: string) => {
+    epochRef.current = epoch;
+    setDatasetEpoch(epoch);
+    try {
+      localStorage.setItem("erp_db_reset_epoch", epoch);
+    } catch {}
+  }, []);
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [profileModalInitialTab, setProfileModalInitialTab] = useState<
@@ -194,21 +211,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   // Synchronize client IndexedDB / SmartCache with backend db_reset_epoch so wiped/reset records never linger
   useEffect(() => {
     let cancelled = false;
+    function onStorage(event: StorageEvent) {
+      if (event.key === "erp_db_reset_epoch") {
+        epochRef.current = event.newValue;
+        setDatasetEpoch(event.newValue);
+      }
+    }
+    window.addEventListener("storage", onStorage);
     (async () => {
       try {
+        const previousEpoch = epochRef.current;
         const res = await fetch("/api/health", { cache: "no-store" });
         if (!res.ok || cancelled) return;
         const data = await res.json();
         const serverEpoch = data?.dbResetEpoch;
-        if (serverEpoch !== undefined && serverEpoch !== null) {
+        if (!cancelled && previousEpoch === epochRef.current && serverEpoch != null) {
           const serverEpochStr = String(serverEpoch);
-          const storedEpoch = localStorage.getItem("erp_db_reset_epoch");
-          if (storedEpoch !== serverEpochStr) {
+          if (previousEpoch !== serverEpochStr) {
+            recordDatasetEpoch(serverEpochStr);
             await clearAllLocalErpCaches({
-              clearDrafts: storedEpoch !== null,
-              clearNotifications: storedEpoch !== null,
+              clearDrafts: previousEpoch !== null,
+              clearNotifications: previousEpoch !== null,
             });
-            localStorage.setItem("erp_db_reset_epoch", serverEpochStr);
           }
         }
       } catch {
@@ -217,8 +241,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     })();
     return () => {
       cancelled = true;
+      window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [recordDatasetEpoch]);
 
   const login = useCallback(
     (userData: User, authToken?: string, _serverDailyAuthKey?: string) => {
@@ -386,6 +411,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       user,
       token,
       isAuthChecking,
+      datasetEpoch,
+      recordDatasetEpoch,
       dailyAuthKey: "",
       login,
       logout,
@@ -405,6 +432,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       user,
       token,
       isAuthChecking,
+      datasetEpoch,
+      recordDatasetEpoch,
       login,
       logout,
       hasPermission,

@@ -1,5 +1,5 @@
-import { Router } from "express";
-import db from "../../db/database.ts";
+import { Router, type Request } from "express";
+import db, { getDbResetEpoch } from "../../db/database.ts";
 import crypto from "crypto";
 import { calculateFinancialBreakdown } from "../../services/financialCalculationService.ts";
 import {
@@ -11,9 +11,42 @@ import {
   normalizeShopPhone,
   resolveAuthenticatedShopCustomer,
 } from "../../services/shopCustomerAuthService.ts";
-import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../../services/production/commandReceiptService.ts";
+import { hashCommandPayload, IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../../services/production/commandReceiptService.ts";
 import { bindShopProof, extractShopCustomerToken, readGuestShopAccess, setGuestShopAccess, SHOP_GUEST_ACCESS_MS } from "./customerAuthOrdersRoutes.ts";
 import { calculateDistanceByPostalCode, SHIPPING_RATE_PER_KM } from "../../utils/shippingDistance.ts";
+
+const checkoutOperationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+type CheckoutReceipt = { response: { data: { order_id: string } }; guestAccess?: string | null };
+
+function checkoutOwner(req: Request) {
+  const sessionToken = extractShopCustomerToken(req);
+  const session = resolveAuthenticatedShopCustomer(db, sessionToken);
+  const customerId = session?.shopCustomer?.id || null;
+  const guestAccess = customerId ? null : readGuestShopAccess(req);
+  return { customerId, guestAccess, session, expired: Boolean(sessionToken && !session) };
+}
+
+function checkoutScope(owner: ReturnType<typeof checkoutOwner>) {
+  return hashCommandPayload([getDbResetEpoch(), owner.customerId, owner.guestAccess]);
+}
+
+function checkoutReceiptKey(owner: ReturnType<typeof checkoutOwner>, operation: string) {
+  const scope = owner.customerId || `guest-${hashCommandPayload(owner.guestAccess)}`;
+  return `SHOP_CHECKOUT:${scope}:${operation.toLowerCase()}`;
+}
+
+function checkoutReceiptAt(key: string): CheckoutReceipt | null {
+  const row = db.prepare(
+    "SELECT response_json FROM domain_command_receipts WHERE command_key = ? AND command_type = 'SHOP_CHECKOUT'",
+  ).get(key) as { response_json: string } | undefined;
+  return row ? JSON.parse(row.response_json) : null;
+}
+
+function hasGuestCheckoutAccess(receipt: CheckoutReceipt, guestAccess: string) {
+  return Boolean(db.prepare(
+    "SELECT 1 FROM shop_guest_order_access WHERE order_id = ? AND token = ? AND expires_at > ?",
+  ).get(receipt.response.data.order_id, guestAccess, Date.now()));
+}
 
 // Helper to generate unique order number e.g. SO-2609-AB482
 const generateOrderNumber = () => {
@@ -508,8 +541,41 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
     }
   });
 
+  shopRouter.get("/api/shop/checkout/context", (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const owner = checkoutOwner(req);
+    if (owner.expired) return res.status(401).json({ error: "Masuk kembali untuk melanjutkan checkout." });
+    if (!owner.customerId && !owner.guestAccess) {
+      owner.guestAccess = crypto.randomBytes(32).toString("base64url");
+      setGuestShopAccess(req, res, owner.guestAccess);
+    }
+    return res.json({ scope: checkoutScope(owner), shop_customer_id: owner.customerId });
+  });
+
+  shopRouter.get("/api/shop/checkout/receipt", (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const operation = req.get("Idempotency-Key");
+    if (!operation || !checkoutOperationPattern.test(operation)) {
+      return res.status(400).json({ error: "ID checkout tidak valid." });
+    }
+    const owner = checkoutOwner(req);
+    if (owner.expired || (!owner.customerId && !owner.guestAccess)) {
+      return res.status(401).json({ error: "Sesi checkout berakhir. Periksa pesanan sebelum mencoba lagi." });
+    }
+    if (req.get("X-Shop-Checkout-Scope") && req.get("X-Shop-Checkout-Scope") !== checkoutScope(owner)) {
+      return res.status(409).json({ error: "Sesi atau data ERP berubah. Periksa riwayat pesanan." });
+    }
+    const result = checkoutReceiptAt(checkoutReceiptKey(owner, operation)) ||
+      (owner.guestAccess ? checkoutReceiptAt(`SHOP_CHECKOUT:guest:${operation.toLowerCase()}`) : null);
+    if (!result || (owner.guestAccess && !hasGuestCheckoutAccess(result, owner.guestAccess))) {
+      return res.status(404).json({ error: "Pesanan belum dapat dikonfirmasi." });
+    }
+    return res.json(result.response);
+  });
+
   shopRouter.post("/api/shop/checkout", (req, res) => {
     try {
+      res.set("Cache-Control", "private, no-store");
       const {
         customer_name,
         customer_phone,
@@ -524,16 +590,19 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         is_dp = 0,
         dp_amount = 0,
         payment_proof_url = null,
-      } = req.body;
+      } = req.body ?? {};
 
-      if (!customer_name || !customer_phone || !items || !Array.isArray(items) || items.length === 0) {
+      if (typeof customer_name !== "string" || !customer_name.trim() ||
+          typeof customer_phone !== "string" || !customer_phone.trim() ||
+          !Array.isArray(items) || items.length === 0) {
         return res.status(400).json({
           success: false,
           error: "Customer name, phone number, and at least one item are required.",
         });
       }
 
-      if (delivery_method === "DELIVERY" && (!delivery_address || !delivery_address.trim())) {
+      if (delivery_method === "DELIVERY" &&
+          (typeof delivery_address !== "string" || !delivery_address.trim())) {
         return res.status(400).json({
           success: false,
           error: "Delivery address is required for home delivery orders.",
@@ -541,14 +610,24 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       }
 
       const suppliedKey = req.get("Idempotency-Key");
-      if (suppliedKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(suppliedKey)) {
+      if (suppliedKey && !checkoutOperationPattern.test(suppliedKey)) {
         return res.status(400).json({ success: false, error: "Invalid order operation ID." });
       }
-      const authSession = resolveAuthenticatedShopCustomer(db, extractShopCustomerToken(req));
-      const activeShopCustomerId = authSession?.shopCustomer?.id || null;
-      const receiptKey = suppliedKey
-        ? `SHOP_CHECKOUT:${activeShopCustomerId || "guest"}:${suppliedKey.toLowerCase()}`
-        : null;
+      const owner = checkoutOwner(req);
+      const authSession = owner.session;
+      const activeShopCustomerId = owner.customerId;
+      if (owner.expired) {
+        return res.status(401).json({ success: false, error: "Masuk kembali sebelum melanjutkan checkout." });
+      }
+      const requestedScope = req.get("X-Shop-Checkout-Scope");
+      if (requestedScope && requestedScope !== checkoutScope(owner)) {
+        return res.status(409).json({ success: false, error: "Sesi atau data ERP berubah. Periksa riwayat pesanan." });
+      }
+      if (suppliedKey && !activeShopCustomerId && !owner.guestAccess) {
+        setGuestShopAccess(req, res, crypto.randomBytes(32).toString("base64url"));
+        return res.status(428).json({ success: false, error: "Sesi tamu disiapkan. Konfirmasi ulang pesanan." });
+      }
+      const receiptKey = suppliedKey ? checkoutReceiptKey(owner, suppliedKey) : null;
 
       const orderId = `SO-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const orderNumber = generateOrderNumber();
@@ -599,10 +678,25 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       const resolvedItems: any[] = [];
 
       const result = db.transaction(() => {
-        const existing = lookupCommandReceipt<{ response: object; guestAccess: string | null }>(
+        const existing = lookupCommandReceipt<CheckoutReceipt>(
           db, receiptKey, "SHOP_CHECKOUT", req.body,
         );
-        if (existing) return existing.body;
+        if (existing) {
+          if (owner.guestAccess && !hasGuestCheckoutAccess(existing.body, owner.guestAccess)) {
+            throw new IdempotencyConflictError("Guest order access expired.");
+          }
+          return existing.body;
+        }
+        if (suppliedKey && owner.guestAccess) {
+          const legacyKey = `SHOP_CHECKOUT:guest:${suppliedKey.toLowerCase()}`;
+          const legacyReceipt = checkoutReceiptAt(legacyKey);
+          if (legacyReceipt) {
+            if (!hasGuestCheckoutAccess(legacyReceipt, owner.guestAccess)) {
+              throw new IdempotencyConflictError("Guest order belongs to another session.");
+            }
+            return lookupCommandReceipt<CheckoutReceipt>(db, legacyKey, "SHOP_CHECKOUT", req.body)!.body;
+          }
+        }
 
         const itemLookupStmt = db.prepare(`
           SELECT id, item_code, name, uom, unit_price, shop_promo_price, shop_weight_kg,
@@ -973,17 +1067,18 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
             payment_instructions: paymentInstructions,
           },
         };
-        const guestAccess = activeShopCustomerId ? null : readGuestShopAccess(req) || crypto.randomBytes(32).toString("base64url");
+        const guestAccess = activeShopCustomerId ? null : owner.guestAccess || crypto.randomBytes(32).toString("base64url");
         if (guestAccess) {
           db.prepare("INSERT INTO shop_guest_order_access (order_id, token, expires_at) VALUES (?, ?, ?)")
             .run(orderId, guestAccess, Date.now() + SHOP_GUEST_ACCESS_MS);
         }
-        const result = { response, guestAccess };
-        storeCommandReceipt(db, receiptKey, "SHOP_CHECKOUT", req.body, 200, result);
-        return result;
+        const receipt = { response };
+        storeCommandReceipt(db, receiptKey, "SHOP_CHECKOUT", req.body, 200, receipt);
+        return { ...receipt, guestAccess };
       }).immediate();
       res.set("Cache-Control", "private, no-store");
-      if (result.guestAccess) setGuestShopAccess(req, res, result.guestAccess);
+      const guestAccess = result.guestAccess || owner.guestAccess;
+      if (guestAccess) setGuestShopAccess(req, res, guestAccess);
       res.json(result.response);
     } catch (err: any) {
       if (err instanceof IdempotencyConflictError) {

@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { requireRole } from "./auth.ts";
+import { getAppOrigin } from "../config/appOrigin.ts";
 
 export type CspMode = "report-only" | "enforce";
 
@@ -25,7 +26,7 @@ export function getCspMode(): CspMode {
 function getConfiguredAllowedOrigins(): Set<string> {
   const allowed = new Set<string>();
   const rawList = [
-    process.env.APP_URL || "",
+    getAppOrigin() || "",
     ...(process.env.ALLOWED_ORIGINS || "").split(","),
   ];
   for (const item of rawList) {

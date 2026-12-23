@@ -1,3 +1,4 @@
+import { requireMaintenancePin } from "../middleware/requireMaintenancePin.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -45,7 +46,7 @@ export const router = Router();
       }
     }
 
-    router.post("/api/admin/reset-factory", requireRole(["FC"]), async (req, res) => {
+    router.post("/api/admin/reset-factory", requireRole(["FC"]), requireMaintenancePin, async (req, res) => {
       if (req.body?.confirm !== "RESET_FACTORY") {
         return res.status(400).json({ error: "Konfirmasi reset pabrik diperlukan." });
       }
@@ -70,7 +71,7 @@ export const router = Router();
       }
     });
 
-    router.post("/api/admin/purge-non-core-users", requireRole(["FC"]), async (req, res) => {
+    router.post("/api/admin/purge-non-core-users", requireRole(["FC"]), requireMaintenancePin, async (req, res) => {
       if (req.body?.confirm !== "PURGE_NON_CORE_USERS") {
         return res.status(400).json({ error: "Konfirmasi pembersihan akun diperlukan." });
       }
@@ -99,7 +100,7 @@ export const router = Router();
       }
     });
 
-    router.post("/api/admin/reset-hris", requireRole(["FC", "HR"]), async (req, res) => {
+    router.post("/api/admin/reset-hris", requireRole(["FC", "HR"]), requireMaintenancePin, async (req, res) => {
       if (req.body?.confirm !== "RESET_HRIS") {
         return res.status(400).json({ error: "Konfirmasi reset HRIS diperlukan." });
       }

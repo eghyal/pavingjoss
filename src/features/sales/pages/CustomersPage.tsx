@@ -43,7 +43,7 @@ import {
 } from "@/shared/ui/Table";
 import { ConfirmModal } from "@/shared/components/ConfirmModal";
 import { Action, hasPermission } from "@/utils/permissions";
-import { useCustomersLocal } from "@/hooks/useCustomersLocal";
+import { useErpReadProjection } from "@/hooks/useErpReadProjection";
 import { CreateQuotationModal } from "@/features/sales/components/CreateQuotationModal";
 import { QuotationPreviewModal } from "@/features/sales/components/QuotationPreviewModal";
 import {
@@ -89,15 +89,12 @@ export default function Customers() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const {
-    customers: localCustomers,
+    rows: customers,
     isLoading,
-    addCustomerLocal,
-    updateCustomerLocal,
-    deleteCustomerLocal,
-    removeLocalCustomer,
+    removeLocal: removeLocalCustomer,
     refreshCloud,
-  } = useCustomersLocal(user);
-  const customers = localCustomers as Customer[];
+    syncError,
+  } = useErpReadProjection<Customer>("customers");
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -502,6 +499,9 @@ export default function Customers() {
             )}
           </TableHeader>
           <TableBody>
+            {selectedFilter !== "LEADS" && displayedCustomers.length > 0 && syncError && (
+              <TableEmpty colSpan={6} message={syncError} />
+            )}
             {isLoading ? (
               <TableEmpty colSpan={canModify ? 6 : 5} message="Loading global registry..." />
             ) : selectedFilter === "LEADS" ? (
@@ -574,7 +574,7 @@ export default function Customers() {
               <TableEmpty
                 colSpan={6}
                 icon={<Building2 className="w-8 h-8 text-stone-300" />}
-                message="No matching customer records"
+                message={syncError || "No matching customer records"}
               />
             ) : (
               displayedCustomers.map((cus) => {

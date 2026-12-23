@@ -288,11 +288,12 @@ const localOnlyCollections = new Set([
   "system_settings",
   "shop_guest_order_access",
   "domain_command_receipts",
+  "maintenance_pin_attempts",
   "idempotency_keys",
   "mobile_push_devices",
   "shop_payment_proof_owners",
 ]);
-const privateColumn = /password|\bpin\b|pin_hash|private_key|secret|authorization|(^|_)token($|_)/i;
+const privateColumn = /^local_auth_|password|\bpin\b|pin_hash|private_key|secret|authorization|(^|_)token($|_)/i;
 
 function isLocalOnlyCollection(name: string): boolean {
   return localOnlyCollections.has(name.toLowerCase()) ||

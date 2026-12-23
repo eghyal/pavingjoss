@@ -1599,13 +1599,11 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           pri.spec,
           pri.qty,
           i.uom,
-          COALESCE(
-            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 AND isp.supplier_id = pri.preferred_supplier_id LIMIT 1),
-            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
-            0
-          ) as unit_price,
-          CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-          (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
+          COALESCE(quote.unit_price, 0) as unit_price,
+          CASE WHEN quote.supplier_id IS NULL THEN 1 ELSE 0 END as is_rfq,
+          quote.updated_at as price_as_of,
+          (SELECT MAX(isp.updated_at) FROM item_supplier_prices isp
+           WHERE isp.item_id = i.id AND isp.unit_price > 0) as latest_supplier_quote_at,
           pr.created_at,
           COALESCE(pri.feasible_delivery_date, pri.expected_delivery_date) as expected_delivery_date,
           pri.feasible_delivery_date,
@@ -1621,12 +1619,7 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           COALESCE(pri.lot_sizing_policy, i.lot_sizing_policy, 'MOQ_MULTIPLE') as lot_sizing_policy,
           pri.preferred_supplier_id,
           COALESCE(pri.preferred_supplier_name, pref_sup.name) as preferred_supplier_name,
-          COALESCE(
-            (SELECT isp.lead_time_days FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.supplier_id = pri.preferred_supplier_id LIMIT 1),
-            (SELECT isp.lead_time_days FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
-            i.lead_time_days,
-            4
-          ) as lead_time_days,
+          COALESCE(quote.lead_time_days, i.lead_time_days, 4) as lead_time_days,
           pr.drawing_reference,
           pr.status,
           pr.urgency,
@@ -1641,6 +1634,13 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         JOIN purchase_requests pr ON pri.pr_id = pr.id
         LEFT JOIN projects p ON pr.project_id = p.id
         JOIN items i ON pri.item_id = i.id
+        LEFT JOIN item_supplier_prices quote ON quote.item_id = i.id AND quote.supplier_id = COALESCE(
+          (SELECT isp.supplier_id FROM item_supplier_prices isp
+           WHERE isp.item_id = i.id AND isp.supplier_id = pri.preferred_supplier_id AND isp.unit_price > 0),
+          (SELECT isp.supplier_id FROM item_supplier_prices isp
+           WHERE isp.item_id = i.id AND isp.unit_price > 0
+           ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price, isp.supplier_id LIMIT 1)
+        )
         LEFT JOIN suppliers pref_sup ON pri.preferred_supplier_id = pref_sup.id
         LEFT JOIN procurement_plans pp ON pri.plan_id = pp.id
         LEFT JOIN general_requests gr ON (pr.general_request_id = gr.id OR gr.pr_id = pr.id)

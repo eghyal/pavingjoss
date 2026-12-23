@@ -5,7 +5,10 @@ import type { Database } from "better-sqlite3";
  * Idempoten: hanya menambah kolom yang belum ada; kegagalan lain TIDAK ditelan.
  */
 const REQUIRED_COLUMNS: Record<string, Array<[column: string, definition: string]>> = {
-  item_supplier_prices: [["created_at", "DATETIME"]],
+  users: [
+    ["local_auth_managed", "INTEGER NOT NULL DEFAULT 0"],
+    ["local_auth_version", "INTEGER NOT NULL DEFAULT 0"],
+  ],
   delivery_notes: [
     ["shipping_address", "TEXT"],
     ["recipient_contact", "TEXT"],
@@ -39,6 +42,37 @@ export function runSchemaReconciliation(db: Database) {
     }
   }
   db.exec(`
+    CREATE TRIGGER IF NOT EXISTS protect_default_fc_delete
+    BEFORE DELETE ON users WHEN OLD.local_auth_managed = 1
+    BEGIN
+      SELECT RAISE(ABORT, 'Default Full Control accounts cannot be deleted.');
+    END;
+    CREATE TRIGGER IF NOT EXISTS protect_default_fc_identity
+    BEFORE UPDATE ON users WHEN OLD.local_auth_managed = 1 AND
+      (NEW.id IS NOT OLD.id OR NEW.username IS NOT OLD.username OR NEW.local_auth_managed != 1 OR
+       NEW.local_auth_version < OLD.local_auth_version OR NEW.role != 'FC' OR NEW.level IS NOT 'MANAGER' OR
+       COALESCE(NEW.status, '') NOT IN ('APPROVED', 'ACTIVE') OR NEW.is_approved IS NOT 1)
+    BEGIN
+      SELECT RAISE(ABORT, 'Default Full Control account privilege is managed by ERP provisioning.');
+    END;
+    CREATE TRIGGER IF NOT EXISTS protect_default_fc_password
+    BEFORE UPDATE OF password ON users
+    WHEN OLD.local_auth_managed = 1 AND NEW.password IS NOT OLD.password
+      AND NEW.local_auth_version <= OLD.local_auth_version
+    BEGIN
+      SELECT RAISE(ABORT, 'Rotate the default Full Control credentials with ERP provisioning.');
+    END;
+    CREATE TRIGGER IF NOT EXISTS revoke_staff_tokens_after_password_change
+    AFTER UPDATE OF password ON users
+    WHEN NEW.password IS NOT OLD.password AND NEW.local_auth_version = OLD.local_auth_version
+    BEGIN
+      UPDATE users SET local_auth_version = local_auth_version + 1 WHERE id = NEW.id;
+    END;
+    CREATE TABLE IF NOT EXISTS maintenance_pin_attempts (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      failures INTEGER NOT NULL,
+      window_until_ms INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS shop_payment_proof_owners (
       asset_id TEXT PRIMARY KEY REFERENCES media_assets(id) ON DELETE CASCADE,
       owner TEXT NOT NULL,

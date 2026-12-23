@@ -1079,7 +1079,7 @@ export function resolveSsotPriceFromDb(
       `SELECT isp.item_id, isp.supplier_id, s.name as supplier_name,
               isp.unit_price, isp.moq, isp.order_multiple, isp.lot_sizing_policy,
               isp.lead_time_days, s.lead_time_days as supplier_lead_time_days,
-              isp.is_preferred, isp.updated_at, isp.created_at
+              isp.is_preferred, isp.updated_at
        FROM item_supplier_prices isp
        LEFT JOIN suppliers s ON s.id = isp.supplier_id
        WHERE isp.item_id = ?`,

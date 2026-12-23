@@ -17,6 +17,10 @@ import { formatIDR } from "@/utils/format";
 import { getDetailsByPostalCode } from "./OrderSuccessModal";
 import { Modal } from "@/shared/ui/Modal";
 import { calculateDistanceByPostalCode, SHIPPING_RATE_PER_KM } from "@/utils/shippingDistance";
+import {
+  acknowledgeCheckout, checkoutContext, checkoutHeaders, checkoutResult,
+  findCheckout, pendingCheckout, prepareCheckout,
+} from "./checkoutAttempt";
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -24,7 +28,7 @@ interface CheckoutModalProps {
   items: CartItem[];
   subtotal: number;
   totalWeightKg: number;
-  onOrderPlaced: (orderResponse: any) => void;
+  onOrderPlaced: (orderResponse: any, recovered?: boolean) => void;
   customer?: any | null;
 }
 
@@ -82,8 +86,24 @@ export function CheckoutModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitting = useRef(false);
-  const checkoutAttempt = useRef<{ body: string; key: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const customerId = customer ? String(customer.shop_customer_id || customer.id) : null;
+  const currentCustomer = useRef(customerId);
+  currentCustomer.current = customerId;
+  const [pendingFor, setPendingFor] = useState<{ customerId: string | null } | null>(null);
+  const hasPending = pendingFor?.customerId === customerId && pendingFor !== null;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setErrorMsg(null);
+    void pendingCheckout(customerId).then((attempt) => {
+      if (active) setPendingFor(attempt ? { customerId } : null);
+    }).catch(() => {
+      if (active) setErrorMsg("Penyimpanan checkout belum bisa dibuka pada perangkat ini.");
+    });
+    return () => { active = false; };
+  }, [customerId, isOpen]);
 
   const shippingCost =
     formData.delivery_method === "PICKUP" ? 0 : deliveryDistance * SHIPPING_RATE_PER_KM;
@@ -136,6 +156,46 @@ export function CheckoutModal({
     };
 
     reader.readAsDataURL(file);
+  };
+
+  const receiveOrder = async (
+    attempt: Awaited<ReturnType<typeof prepareCheckout>>,
+    result: any,
+    recovered: boolean,
+  ) => {
+    if (currentCustomer.current !== customerId) return;
+    await acknowledgeCheckout(customerId, attempt);
+    if (currentCustomer.current !== customerId) return;
+    setPendingFor(null);
+    onOrderPlaced(result, recovered);
+  };
+
+  const checkPending = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const attempt = await pendingCheckout(customerId);
+      if (!attempt) {
+        setPendingFor(null);
+        setErrorMsg("Tidak ada pemeriksaan checkout yang tersimpan pada akun ini.");
+        return;
+      }
+      if (await checkoutContext(customerId) !== attempt.scope) {
+        throw new Error("Sesi atau data ERP telah berubah. Periksa riwayat pesanan atau hubungi bantuan.");
+      }
+      const order = await findCheckout(attempt);
+      if (order) await receiveOrder(attempt, order, true);
+      else setErrorMsg("Pesanan belum ditemukan. Lengkapi form dan konfirmasi ulang untuk melanjutkan checkout yang sama.");
+    } catch (error) {
+      if (currentCustomer.current === customerId) {
+        setErrorMsg(error instanceof Error ? error.message : "Status pesanan belum dapat diperiksa.");
+      }
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -195,27 +255,29 @@ export function CheckoutModal({
         })),
       };
 
-      const body = JSON.stringify(payload);
-      if (checkoutAttempt.current?.body !== body) {
-        checkoutAttempt.current = { body, key: crypto.randomUUID() };
+      const context = await checkoutContext(customerId);
+      if (currentCustomer.current !== customerId) return;
+      const attempt = await prepareCheckout(customerId, context);
+      if (currentCustomer.current !== customerId) return;
+      setPendingFor({ customerId });
+      const previousOrder = await findCheckout(attempt);
+      if (previousOrder) {
+        await receiveOrder(attempt, previousOrder, true);
+        return;
       }
+      if (currentCustomer.current !== customerId) return;
       const res = await fetch("/api/shop/checkout", {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": checkoutAttempt.current.key,
+          ...checkoutHeaders(attempt),
           "X-Requested-With": "XMLHttpRequest",
         },
-        body,
+        body: JSON.stringify(payload),
       });
-
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "Gagal membuat pesanan.");
-      }
-
-      checkoutAttempt.current = null;
+      const order = await checkoutResult(res);
+      if (currentCustomer.current !== customerId) return;
 
       // If customer is signed in, persist their entered phone/name in active session
       if (customer) {
@@ -232,13 +294,16 @@ export function CheckoutModal({
             JSON.stringify(updatedSession)
           );
           window.dispatchEvent(new Event("shop_customer_auth_changed"));
-        } catch {}
+        } catch {
+          console.warn("Could not update the local Shop profile after checkout.");
+        }
       }
 
-      onOrderPlaced(json.data);
-    } catch (err: any) {
-      console.error("[Checkout] Order submission failed:", err);
-      setErrorMsg(err.message || "Terjadi kendala saat memproses pesanan. Silakan coba kembali.");
+      await receiveOrder(attempt, order, false);
+    } catch (error) {
+      if (currentCustomer.current === customerId) {
+        setErrorMsg(error instanceof Error ? error.message : "Periksa status checkout sebelum mencoba lagi.");
+      }
     } finally {
       submitting.current = false;
       setIsSubmitting(false);
@@ -277,7 +342,7 @@ export function CheckoutModal({
 
       <div className="flex-1 overflow-y-auto custom-scrollbar">
         {errorMsg && (
-          <div className="mx-4 sm:mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium rounded-xl">
+          <div role="alert" className="mx-4 sm:mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium rounded-xl">
             {errorMsg}
           </div>
         )}
@@ -743,6 +808,16 @@ export function CheckoutModal({
 
             {/* Submission Action */}
             <div className="mt-5 pt-4 border-t border-stone-200">
+              {hasPending && (
+                <button
+                  type="button"
+                  onClick={checkPending}
+                  disabled={isSubmitting}
+                  className="mb-2 w-full rounded-xl border border-stone-300 px-4 py-2.5 font-semibold text-stone-800 disabled:opacity-50"
+                >
+                  Periksa status checkout sebelumnya
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={isSubmitting || isUploading}

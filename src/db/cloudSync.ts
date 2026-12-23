@@ -105,7 +105,7 @@ function resolveRetainedUsernames(actor: string): string[] {
  * tester accounts, and linked HR/attendance/chat records across:
  * 1) Local SQLite + Attendance Shard + Outbox CDC queue
  * 2) Supabase Cloud PostgreSQL (`public.erp_sync_records`)
- * Retains strictly the 3 core baseline accounts: Eghy, Ludy, admin.
+ * Retains the verified caller and active Full Control accounts.
  */
 export async function purgeNonCoreUserProfilesAll(actor: string): Promise<{
   localDeleted: Record<string, number>;
@@ -239,7 +239,7 @@ export async function purgeNonCoreUserProfilesAll(actor: string): Promise<{
     );
     cloudDeleted.chat_participants = Number(delChat.rowCount || 0);
 
-    // Ensure all 3 core accounts exist cleanly in Cloud SSOT
+    // Replicate retained account metadata through the filtered bridge.
     for (const coreUser of remainingLocalUsers) {
       await replicateToPostgres("users", String(coreUser.id), coreUser);
     }

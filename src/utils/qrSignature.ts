@@ -402,9 +402,9 @@ function lookupDocumentInDb(docType?: string, docId?: string, docRef?: string): 
       if (row) return { found: true, status: row.status, searchQuery: row.id || fallbackQuery };
     } else if (upperType === "FGR") {
       const row = db
-        .prepare("SELECT id, fgr_number, project_id, qc_status FROM finished_goods_reports WHERE id = ? OR fgr_number = ? LIMIT 1")
-        .get(keyA, keyB) as any;
-      if (row) return { found: true, status: row.qc_status || "REPORTED", searchQuery: row.project_id || fallbackQuery };
+        .prepare("SELECT project_id, status FROM finish_good_records WHERE id = ? OR fgr_number IN (?, ?) LIMIT 1")
+        .get(keyA, keyA, keyB) as any;
+      if (row) return { found: true, status: row.status || "REPORTED", searchQuery: row.project_id || fallbackQuery };
     } else if (upperType === "NDP") {
       const row = db
         .prepare("SELECT id, project_id, status FROM notice_to_down_processes WHERE id = ? OR project_id = ? LIMIT 1")
@@ -417,19 +417,31 @@ function lookupDocumentInDb(docType?: string, docId?: string, docRef?: string): 
       if (row) return { found: true, status: row.status, searchQuery: row.project_id || fallbackQuery };
     } else if (upperType === "WORKSPACE_DOC") {
       const row = db
-        .prepare("SELECT id, doc_number, status FROM workspace_documents WHERE id = ? OR doc_number = ? LIMIT 1")
-        .get(keyA, keyB) as any;
-      if (row) return { found: true, status: row.status, searchQuery: row.doc_number || fallbackQuery };
+        .prepare("SELECT document_code, status FROM workspace_documents WHERE id = ? OR document_code IN (?, ?) LIMIT 1")
+        .get(keyA, keyA, keyB) as any;
+      if (row) return { found: true, status: row.status, searchQuery: row.document_code || fallbackQuery };
     } else if (upperType === "GENERAL_REQ") {
       const row = db
-        .prepare("SELECT id, req_number, status FROM general_requests WHERE id = ? OR req_number = ? LIMIT 1")
-        .get(keyA, keyB) as any;
-      if (row) return { found: true, status: row.status, searchQuery: row.req_number || fallbackQuery };
+        .prepare("SELECT request_code, status FROM general_requests WHERE id = ? OR request_code IN (?, ?) LIMIT 1")
+        .get(keyA, keyA, keyB) as any;
+      if (row) return { found: true, status: row.status, searchQuery: row.request_code || fallbackQuery };
+      // Historical General Request previews labeled the generated PR as GENERAL_REQ.
+      const linkedRequest = db.prepare(`
+        SELECT pr.pr_number, pr.status FROM purchase_requests pr
+        WHERE (pr.id = ? OR pr.pr_number IN (?, ?))
+          AND EXISTS (
+            SELECT 1 FROM general_requests gr WHERE gr.pr_id = pr.id OR gr.pr_number = pr.pr_number
+          )
+        LIMIT 1
+      `).get(keyA, keyA, keyB) as any;
+      if (linkedRequest) {
+        return { found: true, status: linkedRequest.status, searchQuery: linkedRequest.pr_number || fallbackQuery };
+      }
     } else if (upperType === "VOUCHER") {
       const row = db
-        .prepare("SELECT id, voucher_no, status FROM hr_operational_vouchers WHERE id = ? OR voucher_no = ? LIMIT 1")
-        .get(keyA, keyB) as any;
-      if (row) return { found: true, status: row.status, searchQuery: row.voucher_no || fallbackQuery };
+        .prepare("SELECT expense_number, status FROM operational_expenses WHERE (id = ? OR expense_number IN (?, ?)) AND (pr_id IS NULL OR pr_id = '') LIMIT 1")
+        .get(keyA, keyA, keyB) as any;
+      if (row) return { found: true, status: row.status, searchQuery: row.expense_number || fallbackQuery };
     } else if (upperType === "PAYSLIP") {
       const row = db
         .prepare("SELECT id, period_month, status FROM hr_payslips WHERE id = ? LIMIT 1")

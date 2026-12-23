@@ -1,3 +1,4 @@
+import { defaultFcLoginAllowed, matchesLocalAuthVersion, type LocalAuthState } from "../services/defaultFcAccounts.ts";
 import type express from "express";
 import type { Server as HttpServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
@@ -168,11 +169,12 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
         const decoded = jwt.verify(token, JWT_SECRET);
         if (typeof decoded === "string" || !decoded.id || decoded.role === "SHOP_CUSTOMER") continue;
         const staff = db.prepare(
-          `SELECT id, username, name, role, level FROM users
+          `SELECT id, username, name, role, level, local_auth_managed, local_auth_version FROM users
            WHERE id = ? AND COALESCE(status, 'APPROVED') IN ('APPROVED', 'ACTIVE')`,
-        ).get(decoded.id);
-        if (!staff) continue;
-        (socket as any).user = staff;
+        ).get(decoded.id) as (LocalAuthState & { id: string; name: string; role: string; level: string }) | undefined;
+        if (!staff || !defaultFcLoginAllowed(staff) || !matchesLocalAuthVersion(staff, decoded.auth_version)) continue;
+        const { id, username, name, role, level } = staff;
+        (socket as any).user = { id, username, name, role, level };
         return next();
       } catch {
         // Fallback to next valid session token candidate

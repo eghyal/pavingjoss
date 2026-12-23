@@ -34,8 +34,11 @@ usersRouter.put("/api/users/:id/role", requireRole(["FC", "ADMIN", "SUPERADMIN",
       : "STAFF";
 
     const targetUser = db
-      .prepare("SELECT role, username FROM users WHERE id = ?")
+      .prepare("SELECT role, username, local_auth_managed FROM users WHERE id = ?")
       .get(req.params.id) as any;
+    if (targetUser?.local_auth_managed === 1) {
+      return res.status(409).json({ error: "Default FC accounts are managed by local provisioning." });
+    }
     const actorUsername = ((req as any).username || "").toLowerCase();
     if (
       targetUser &&
@@ -87,10 +90,13 @@ usersRouter.put("/api/users/:id/password", requireRole(["FC"]), async (req, res)
       return res.status(400).json({ error: "Passcode must be at least 6 characters" });
     }
     const targetUser = db
-      .prepare("SELECT id, username FROM users WHERE id = ?")
+      .prepare("SELECT id, username, local_auth_managed FROM users WHERE id = ?")
       .get(req.params.id) as any;
     if (!targetUser) {
       return res.status(404).json({ error: "User not found" });
+    }
+    if (targetUser.local_auth_managed === 1) {
+      return res.status(409).json({ error: "Rotate default FC passwords through local provisioning." });
     }
     const hashed = await bcrypt.hash(rawPassword, 12);
     db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashed, req.params.id);
@@ -110,10 +116,13 @@ usersRouter.put("/api/users/:id/password", requireRole(["FC"]), async (req, res)
 usersRouter.delete("/api/users/:id", requireRole(["FC"]), async (req, res) => {
   try {
     const userToDelete = db
-      .prepare("SELECT id, username, role FROM users WHERE id = ?")
+      .prepare("SELECT id, username, role, local_auth_managed FROM users WHERE id = ?")
       .get(req.params.id) as any;
     if (!userToDelete) {
       return res.status(404).json({ error: "User not found" });
+    }
+    if (userToDelete.local_auth_managed === 1) {
+      return res.status(409).json({ error: "Default FC accounts are managed by local provisioning." });
     }
     if (userToDelete.role === "FC") {
       const fcCount = db

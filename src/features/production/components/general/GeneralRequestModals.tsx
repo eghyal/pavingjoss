@@ -262,7 +262,7 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
                   }
                   referenceNumber={previewPrData.pr_number}
                   documentId={previewPrData.pr_number || previewPrData.id}
-                  docType="GENERAL_REQ"
+                  docType="PR"
                   signerIdentifier={
                     prAuthorized
                       ? approverIdentity.username || creatorIdentity.username
@@ -417,7 +417,7 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
                       </div>
                       <div className="min-h-14 flex items-center justify-center">
                         <QrSigStampCard
-                          docType="GENERAL_REQ"
+                          docType="PR"
                           docId={previewPrData.pr_number || previewPrData.id}
                           docRef={previewPrData.pr_number || previewPrData.id}
                           slot="REQUESTED_BY"
@@ -443,7 +443,7 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
                       <div className="min-h-14 flex items-center justify-center">
                         {prAuthorized ? (
                           <QrSigStampCard
-                            docType="GENERAL_REQ"
+                            docType="PR"
                             docId={previewPrData.pr_number || previewPrData.id}
                             docRef={previewPrData.pr_number || previewPrData.id}
                             slot="APPROVED_BY"
