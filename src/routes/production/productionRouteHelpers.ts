@@ -1458,6 +1458,11 @@ export const handleGetProductionLogs = (req: any, res: any) => {
       }
     };
 
+function canManageNote(req: {userRole?:string; userLevel?:string}) {
+  return ["FC","ADMIN","SUPERADMIN","SUPER_ADMIN","BOD","DIRECTOR","GOD_MODE","GODMODE","SUPERVISOR","MANAGER"].includes(String(req.userRole).trim().toUpperCase())
+    || ["SUPERVISOR","MANAGER","DIRECTOR","SUPER_ADMIN"].includes(String(req.userLevel).trim().toUpperCase());
+}
+
 export const handleAcknowledgeFr = (req: any, res: any) => {
       try {
         const { id } = req.params;
@@ -1465,12 +1470,16 @@ export const handleAcknowledgeFr = (req: any, res: any) => {
 
         const fr = db.prepare("SELECT * FROM floor_requests WHERE id = ?").get(id) as any;
         if (!fr) return res.status(404).json({ error: "Floor request not found" });
+        if (fr.type === "NOTE") {
+          if (!canManageNote(req)) return res.status(403).json({error:"Only supervisors can manage notes."});
+          if (fr.status === "CLOSED") return res.status(409).json({error:"Note is already closed."});
+        }
 
         db.prepare(`
           UPDATE floor_requests 
           SET status = 'ACKNOWLEDGED', acknowledged_by = ?, acknowledged_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP 
           WHERE id = ?
-        `).run(user_id, id);
+        `).run(fr.type === "NOTE" ? req.username : user_id, id);
 
         const logId = crypto.randomUUID();
         db.prepare(`
@@ -1497,6 +1506,7 @@ export const handleFulfillFr = (req: any, res: any) => {
         const fr = db.prepare("SELECT * FROM floor_requests WHERE id = ?").get(id) as any;
         if (!fr) return res.status(404).json({ error: "Floor request not found" });
 
+        if (fr.type === "NOTE") return res.status(409).json({error:"Floor notes cannot dispatch stock. Use General Request."});
         const photoPayload = fulfillment_photo_urls ? JSON.stringify(Array.isArray(fulfillment_photo_urls) ? fulfillment_photo_urls : [fulfillment_photo_urls]) : null;
         const itemId = fr.bom_item_id || fr.tool_item_id;
         const qtyRequired = Number(fr.qty_required) || 0;
@@ -1562,6 +1572,10 @@ export const handleRejectFr = (req: any, res: any) => {
 
         const fr = db.prepare("SELECT * FROM floor_requests WHERE id = ?").get(id) as any;
         if (!fr) return res.status(404).json({ error: "Floor request not found" });
+        if (fr.type === "NOTE") {
+          if (!canManageNote(req)) return res.status(403).json({error:"Only supervisors can manage notes."});
+          if (fr.status === "CLOSED") return res.status(409).json({error:"Note is already closed."});
+        }
 
         db.prepare(`
           UPDATE floor_requests 
@@ -1594,6 +1608,10 @@ export const handleCloseFr = (req: any, res: any) => {
 
         const fr = db.prepare("SELECT * FROM floor_requests WHERE id = ?").get(id) as any;
         if (!fr) return res.status(404).json({ error: "Floor request not found" });
+        if (fr.type === "NOTE") {
+          if (!canManageNote(req)) return res.status(403).json({error:"Only supervisors can manage notes."});
+          if (fr.status === "CLOSED") return res.status(409).json({error:"Note is already closed."});
+        }
 
         db.prepare(`
           UPDATE floor_requests 
@@ -1608,12 +1626,12 @@ export const handleCloseFr = (req: any, res: any) => {
           VALUES (?, 'FLOOR_REQUEST_CLOSED', ?, ?, ?, ?, 'OPERATOR', ?, CURRENT_TIMESTAMP)
         `).run(logId, fr.project_id, fr.wot_id, fr.station_id, fr.process_id, JSON.stringify({
           request_code: fr.request_code,
-          closed_by: user_id,
-          receipt_confirmed: true
+          closed_by: req.username || user_id,
+          receipt_confirmed: fr.type !== "NOTE"
         }));
 
         emitProductionUpdate("FLOOR_REQUEST_UPDATED", { id, status: 'CLOSED', request_code: fr.request_code });
-        res.json({ ok: true, success: true, id, status: 'CLOSED', message: `Request ${fr.request_code} closed and receipt confirmed.` });
+        res.json({ ok: true, success: true, id, status: 'CLOSED', message: fr.type === "NOTE" ? "Note closed." : `Request ${fr.request_code} closed and receipt confirmed.` });
       } catch (err: any) {
         res.status(500).json({ error: err.message });
       }

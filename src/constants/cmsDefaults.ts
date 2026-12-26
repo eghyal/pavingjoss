@@ -141,6 +141,7 @@ export interface ShopCmsConfig {
 
   // Campaign Promo Banner
   promo_banner_enabled: boolean;
+  promo_mobile_image_url?: string;
   promo_badge: string;
   promo_title: string;
   promo_subtitle: string;

@@ -170,6 +170,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         google_id_token: process.env.SHOP_GOOGLE_ID_TOKEN_ENABLED === "true",
         orders: true,
         orders_owner_scoped: true,
+        wishlist: true,
         privacy: true,
       },
     });

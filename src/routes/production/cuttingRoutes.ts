@@ -1,3 +1,4 @@
+import { createFloorNote } from "./floorNote.ts";
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { syncCollectionToCloud, deleteDocFromCloud } from "../../db/cloudSync.ts";
@@ -1186,187 +1187,7 @@ cuttingRouter.get("/api/floor-requests/:id", (req, res) => {
       }
     });
 
-cuttingRouter.post("/api/floor-requests", (req, res) => {
-      try {
-        const { 
-          type, category, station_id, project_id, process_id, wot_id, 
-          title, description, qty_required, unit, requested_by, photo_urls,
-          bom_item_id, item_name, tool_item_id, requested_machine_category, reason,
-          auto_pr
-        } = req.body;
-
-        const id = crypto.randomUUID();
-        const codeRow = db.prepare("SELECT COUNT(*) as count FROM floor_requests").get() as any;
-        const seq = String((codeRow?.count || 0) + 1).padStart(4, "0");
-        const request_code = `FR-${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2, '0')}-${seq}`;
-
-        const reqType = type || 'MATERIAL';
-        const reqCategory = category || 'NORMAL';
-        const reqTitle = title || `${reqType} Request at Station`;
-        const reqBy = requested_by || 'Floor Operator';
-
-        // Check if material shortage requires auto-PR (Section 6.3)
-        let generatedPrId = null;
-        let generatedPrNumber = null;
-        let finalStatus = 'PENDING';
-
-        const shouldTriggerAutoPr = Boolean(auto_pr) || reqType === 'MATERIAL' || reqType === 'MATERIAL_REQUEST';
-        let reservedFromStockQty = 0;
-
-        if (shouldTriggerAutoPr && Number(qty_required) > 0) {
-          try {
-            const reqQtyNum = Number(qty_required) || 1;
-            let itemIdToProcure = bom_item_id || tool_item_id;
-
-            db.transaction(() => {
-              if (!itemIdToProcure && item_name) {
-                const existing = db.prepare("SELECT id FROM items WHERE UPPER(TRIM(name)) = UPPER(TRIM(?)) OR UPPER(TRIM(item_code)) = UPPER(TRIM(?))").get(item_name, item_name) as any;
-                if (existing) {
-                  itemIdToProcure = existing.id;
-                } else {
-                  itemIdToProcure = crypto.randomUUID();
-                  const fakeCode = "AUTO-MAT-" + Math.random().toString(36).substring(2, 8).toUpperCase();
-                  db.prepare(`
-                    INSERT INTO items (id, item_code, name, type, uom, unit_price, min_stock, max_stock)
-                    VALUES (?, ?, ?, 'RAW', ?, 0, 0, 0)
-                  `).run(itemIdToProcure, fakeCode, item_name, unit || 'PCS');
-                  db.prepare(`
-                    INSERT OR IGNORE INTO inventory (item_id, physical_qty, available_qty, free_stock, allocated_stock, reserved_qty)
-                    VALUES (?, 0, 0, 0, 0, 0)
-                  `).run(itemIdToProcure);
-                }
-              }
-
-              // 1. Check Inventory Free Stock first & create hard reservation if stock is available
-              let deficitQty = reqQtyNum;
-              if (itemIdToProcure && project_id) {
-                const invRow = db.prepare(`
-                  SELECT COALESCE(free_stock, available_qty, 0) as free_stock
-                  FROM inventory WHERE item_id = ?
-                `).get(itemIdToProcure) as any;
-                const availFree = Math.max(0, Number(invRow?.free_stock || 0));
-                if (availFree > 0) {
-                  reservedFromStockQty = Math.min(availFree, reqQtyNum);
-                  deficitQty = Math.max(0, reqQtyNum - reservedFromStockQty);
-
-                  db.prepare(`
-                    UPDATE inventory
-                    SET free_stock = MAX(0, COALESCE(free_stock, 0) - ?),
-                        available_qty = MAX(0, COALESCE(available_qty, 0) - ?),
-                        allocated_stock = COALESCE(allocated_stock, 0) + ?,
-                        reserved_qty = COALESCE(reserved_qty, 0) + ?
-                    WHERE item_id = ?
-                  `).run(reservedFromStockQty, reservedFromStockQty, reservedFromStockQty, reservedFromStockQty, itemIdToProcure);
-
-                  db.prepare(`
-                    INSERT INTO inventory_reservations (id, item_id, project_id, spk_id, qty, status)
-                    VALUES (?, ?, ?, ?, ?, 'ACTIVE')
-                  `).run(
-                    `RES-FR-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
-                    itemIdToProcure,
-                    project_id,
-                    request_code,
-                    reservedFromStockQty
-                  );
-                }
-              }
-
-              // 2. If deficit remains (or auto_pr explicitly requested), generate PENDING Purchase Request in Procurement
-              if (deficitQty > 0 && itemIdToProcure) {
-                const prId = crypto.randomUUID();
-                const prNumRow = db.prepare("SELECT COUNT(*) as count FROM purchase_requests").get() as any;
-                const prSeq = String((prNumRow?.count || 0) + 1).padStart(4, "0");
-                generatedPrNumber = `PR-${new Date().getFullYear()}-${prSeq}-${Math.floor(10 + Math.random() * 89)}`;
-                generatedPrId = prId;
-
-                const prUrgency = reqCategory === 'URGENT' || reqCategory === 'CRITICAL' ? 'CRITICAL' : 'URGENT';
-                const prRemarks = `Auto-synced from Shop Floor Request ${request_code}: ${reqTitle}. Shortage Qty: ${deficitQty} ${unit || 'PCS'}${reservedFromStockQty > 0 ? ` (${reservedFromStockQty} reserved from warehouse stock)` : ''}. Reason: ${description || reason || 'Production Floor Shortage'}`;
-
-                db.prepare(`
-                  INSERT INTO purchase_requests (id, pr_number, project_id, request_date, status, requested_by, notes, remarks, urgency, category)
-                  VALUES (?, ?, ?, CURRENT_DATE, 'PENDING', ?, ?, ?, ?, 'FLOOR_REQUEST')
-                `).run(prId, generatedPrNumber, project_id || 'GENERAL', reqBy, prRemarks, prRemarks, prUrgency);
-
-                db.prepare(`
-                  INSERT INTO pr_items (id, pr_id, item_id, dimension, spec, qty, expected_delivery_date)
-                  VALUES (?, ?, ?, NULL, ?, ?, date('now', '+7 days'))
-                `).run(
-                  crypto.randomUUID(),
-                  prId,
-                  itemIdToProcure,
-                  description || reqTitle || 'Shop Floor Shortage Request',
-                  deficitQty
-                );
-              }
-            })();
-
-            finalStatus = generatedPrId ? 'IN_PROGRESS' : (reservedFromStockQty >= reqQtyNum ? 'ACKNOWLEDGED' : 'PENDING');
-          } catch (prErr) {
-            console.error("Auto PR Generation failed:", prErr);
-          }
-        }
-
-
-        db.prepare(`
-          INSERT INTO floor_requests 
-          (id, request_code, type, category, status, requested_by, station_id, project_id, process_id, wot_id, 
-           title, description, qty_required, unit, photo_urls, bom_item_id, item_name, tool_item_id, 
-           requested_machine_category, reason, auto_pr, pr_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          id, request_code, reqType, reqCategory, finalStatus, reqBy, 
-          station_id || null, project_id || null, process_id || null, wot_id || null, 
-          reqTitle, description || null, qty_required ? Number(qty_required) : null, unit || null, 
-          photo_urls ? JSON.stringify(photo_urls) : null,
-          bom_item_id || null, item_name || null, tool_item_id || null,
-          requested_machine_category || null, reason || null,
-          generatedPrId ? 1 : 0, generatedPrId
-        );
-        
-        // Audit log in production_logs (Section 2.4)
-        const logId = crypto.randomUUID();
-        db.prepare(`
-          INSERT INTO production_logs 
-          (id, log_type, project_id, wot_id, station_id, process_id, user_role, details, timestamp)
-          VALUES (?, 'FLOOR_REQUEST_CREATED', ?, ?, ?, ?, 'OPERATOR', ?, CURRENT_TIMESTAMP)
-        `).run(logId, project_id || null, wot_id || null, station_id || null, process_id || null, JSON.stringify({ 
-          title: reqTitle, 
-          description, 
-          request_code, 
-          type: reqType,
-          category: reqCategory,
-          qty_required, 
-          unit,
-          auto_pr_generated: Boolean(generatedPrId),
-          pr_number: generatedPrNumber,
-          photo_urls 
-        }));
-        
-        emitProductionUpdate("NEW_FLOOR_REQUEST", { 
-          id, 
-          request_code, 
-          type: reqType, 
-          category: reqCategory,
-          title: reqTitle,
-          status: finalStatus,
-          pr_id: generatedPrId,
-          pr_number: generatedPrNumber
-        });
-
-        res.json({ 
-          ok: true, 
-          success: true,
-          id, 
-          request_code,
-          status: finalStatus,
-          pr_id: generatedPrId,
-          pr_number: generatedPrNumber,
-          message: generatedPrId ? `Floor Request ${request_code} created and Emergency Purchase Request ${generatedPrNumber} dispatched to Procurement.` : `Floor Request ${request_code} dispatched.`
-        });
-      } catch (err: any) {
-        res.status(500).json({ error: err.message });
-      }
-    });
+cuttingRouter.post("/api/floor-requests", createFloorNote);
 
 cuttingRouter.patch("/api/floor-requests/:id/acknowledge", handleAcknowledgeFr);
 
@@ -1394,6 +1215,9 @@ cuttingRouter.patch("/api/floor-requests/:id", (req, res) => {
         if (status === 'REJECTED') return handleRejectFr(req, res);
         if (status === 'CLOSED') return handleCloseFr(req, res);
 
+        if(db.prepare("SELECT 1 FROM floor_requests WHERE id=? AND type='NOTE'").get(id)){
+          return res.status(400).json({error:"Unsupported note status."});
+        }
         db.prepare("UPDATE floor_requests SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(status || 'PENDING', id);
         emitProductionUpdate("FLOOR_REQUEST_UPDATED", { id, status });
         res.json({ ok: true, id, status });

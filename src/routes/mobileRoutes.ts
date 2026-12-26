@@ -1,3 +1,4 @@
+import { createFloorNote } from "./production/floorNote.ts";
 import { getAppOrigin } from "../config/appOrigin.ts";
 import { defaultFcLoginAllowed } from "../services/defaultFcAccounts.ts";
 import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../services/production/commandReceiptService.ts";
@@ -631,42 +632,7 @@ mobileRouter.post("/api/mobile/shopfloor/quick-action", (req: AuthenticatedReque
       return res.json({ success: true, action_type: actionUpper, wot_id, status, postgres_synced: false });
     }
 
-    if (actionUpper === "FLOOR_REQUEST") {
-      const reqId = `FREQ-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-      const itemLabel = String(item_name || "Shop Floor Material / Tooling").trim();
-      db.prepare(
-        `INSERT INTO floor_requests (
-           id, request_code, type, category, status, requested_by, project_id, wot_id,
-           title, description, item_name, qty_required, reason
-         ) VALUES (?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        reqId,
-        reqId,
-        request_type || "MATERIAL",
-        urgency || "URGENT",
-        username,
-        project_id || "GENERAL",
-        wot_id || null,
-        `${request_type || "MATERIAL"}: ${itemLabel}`,
-        notes || null,
-        itemLabel,
-        Number(quantity) || 1,
-        reason || null,
-      );
-
-      if (io) {
-        queueProductionUpdate(io, {
-          type: "FLOOR_REQUEST",
-          id: reqId,
-          project_id,
-          actor: username,
-        });
-      }
-
-      logAudit(username, "MOBILE_FLOOR_REQUEST", "FLOOR_REQUEST", reqId, `Requested ${item_name} (${quantity})`);
-      void syncSingleTableToPostgres("floor_requests").catch(() => {});
-      return res.json({ success: true, action_type: actionUpper, request_id: reqId, postgres_synced: false });
-    }
+    if (actionUpper === "FLOOR_REQUEST") return createFloorNote(req, res);
 
     if (actionUpper === "REPORT_NDP") {
       const ndpId = `NDP-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;

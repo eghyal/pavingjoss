@@ -17,13 +17,9 @@ import {
   FolderHeart,
 } from "lucide-react";
 import { useAuth } from "@/shared/contexts/AuthContext";
-import { useToast } from "@/shared/contexts/ToastContext";
 import { useMusicPlayer } from "@/shared/contexts/MusicPlayerContext";
 import { cn } from "@/utils/format";
-import {
-  type MusicTrack,
-  getPrivacyShortLabel,
-} from "./musicTypes";
+import { type MusicTrack, getPrivacyShortLabel } from "./musicTypes";
 import { AddToPlaylistModal } from "./AddToPlaylistModal";
 import { PrivacyIcon } from "@/features/workspace/components/music/player/MusicSharedUI";
 import {
@@ -51,164 +47,142 @@ const TOPHUB_MORPH_SPRING = {
   mass: 0.9,
 };
 
-export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.memo(({
-  stage,
-  onRequestExpand,
-}) => {
-  const { user } = useAuth();
-  const { showToast } = useToast();
-  const prefersReducedMotion = useReducedMotion();
-  const morphTransition = useMemo(
-    () => (prefersReducedMotion ? { duration: 0.14 } : TOPHUB_MORPH_SPRING),
-    [prefersReducedMotion],
-  );
+export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.memo(
+  ({ stage, onRequestExpand }) => {
+    const { user } = useAuth();
+    const prefersReducedMotion = useReducedMotion();
+    const morphTransition = useMemo(
+      () => (prefersReducedMotion ? { duration: 0.14 } : TOPHUB_MORPH_SPRING),
+      [prefersReducedMotion],
+    );
 
-  const {
-    rooms,
-    activeRoom,
-    isHost,
-    loadingRooms,
-    joiningRoomId,
-    deletingRoomId,
-    passwordPromptRoom,
-    setPasswordPromptRoom,
-    passwordError,
-    clearPasswordError,
-    volume,
-    muted,
-    setHubMounted,
-    autoplayBlocked,
-    playbackError,
-    duckedForCall,
-    lyrics,
-    loadingLyrics,
-    reshufflingNext,
-    joinRoom,
-    createRoom,
-    deleteRoom,
-    togglePlayPause,
-    seekTo,
-    nextTrack,
-    prevTrack,
-    selectQueuedTrack,
-    addToQueue,
-    playTrackNow,
-    playNextTrack,
-    playPlaylistNow,
-    addPlaylistToQueue,
-    removeFromQueue,
-    clearQueue,
-    reshuffleNextTrack,
-    toggleAutoplay,
-    setVolume,
-    toggleMute,
-    resumeBlockedAudio,
-    playlists,
-    likedTracks,
-    likedKeySet,
-    loadingLikes,
-    createPlaylist,
-    deletePlaylist,
-    getPlaylistDetails,
-    removeTrackFromPlaylist,
-    toggleLikeTrack,
-  } = useMusicPlayer();
+    const {
+      rooms,
+      activeRoom,
+      isHost,
+      loadingRooms,
+      joiningRoomId,
+      deletingRoomId,
+      passwordPromptRoom,
+      setPasswordPromptRoom,
+      passwordError,
+      clearPasswordError,
+      volume,
+      muted,
+      autoplayBlocked,
+      playbackError,
+      duckedForCall,
+      lyrics,
+      loadingLyrics,
+      reshufflingNext,
+      joinRoom,
+      createRoom,
+      deleteRoom,
+      togglePlayPause,
+      seekTo,
+      nextTrack,
+      prevTrack,
+      selectQueuedTrack,
+      addToQueue,
+      playTrackNow,
+      playNextTrack,
+      playPlaylistNow,
+      addPlaylistToQueue,
+      removeFromQueue,
+      clearQueue,
+      reshuffleNextTrack,
+      toggleAutoplay,
+      setVolume,
+      toggleMute,
+      resumeBlockedAudio,
+      playlists,
+      likedTracks,
+      likedKeySet,
+      loadingLikes,
+      createPlaylist,
+      deletePlaylist,
+      getPlaylistDetails,
+      removeTrackFromPlaylist,
+      toggleLikeTrack,
+    } = useMusicPlayer();
 
-  React.useLayoutEffect(() => {
-    setHubMounted(true);
-    return () => setHubMounted(false);
-  }, [setHubMounted]);
+    const expanded = stage === "EXPANDED";
+    const [activeTab, setActiveTab] = useState<DrawerTab>("SEARCH");
+    const [targetTrackForPlaylist, setTargetTrackForPlaylist] = useState<MusicTrack | null>(null);
 
-  const expanded = stage === "EXPANDED";
-  const [activeTab, setActiveTab] = useState<DrawerTab>("SEARCH");
-  const [targetTrackForPlaylist, setTargetTrackForPlaylist] =
-    useState<MusicTrack | null>(null);
+    const track = activeRoom?.currentTrack || null;
+    const [heroCoverFailed, setHeroCoverFailed] = useState(false);
+    useEffect(() => {
+      setHeroCoverFailed(false);
+    }, [track?.artworkUrl]);
 
-  const track = activeRoom?.currentTrack || null;
-  const [heroCoverFailed, setHeroCoverFailed] = useState(false);
-  useEffect(() => {
-    setHeroCoverFailed(false);
-  }, [track?.artworkUrl]);
+    const volumePct = useMemo(() => {
+      if (muted) return 0;
+      return Math.max(0, Math.min(100, volume));
+    }, [muted, volume]);
 
-  const volumePct = useMemo(() => {
-    if (muted) return 0;
-    return Math.max(0, Math.min(100, volume));
-  }, [muted, volume]);
+    const hostDisplayLabel = activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host";
 
-  const hostDisplayLabel =
-    activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host";
-  const personalRoom = rooms.find((room) =>
-    room.isPersonalPrivate && room.ownerUsername.toLowerCase() === user?.username?.toLowerCase()
-  );
-  const directAudioError = track?.trackSource === "DIRECT_AUDIO" && playbackError;
-
-  useEffect(() => {
-    if (passwordPromptRoom) {
-      onRequestExpand?.();
-      setActiveTab("ROOMS");
-    }
-  }, [passwordPromptRoom, onRequestExpand]);
-
-  const handlePlayButtonClick = useCallback(() => {
-    if (
-      !track &&
-      (!activeRoom ||
-        (activeRoom.queue.length === 0 && !activeRoom.autoplayEnabled))
-    ) {
-      if (expanded) {
-        setActiveTab("SEARCH");
-      } else {
-        showToast("Scroll up again to browse online music", "info");
+    useEffect(() => {
+      if (passwordPromptRoom) {
+        onRequestExpand?.();
+        setActiveTab("ROOMS");
       }
-      return;
-    }
-    togglePlayPause();
-  }, [track, activeRoom, expanded, showToast, togglePlayPause]);
+    }, [passwordPromptRoom, onRequestExpand]);
 
-  const handleBrowseMusic = useCallback(() => setActiveTab("SEARCH"), []);
-  const handleClosePlaylistModal = useCallback(
-    () => setTargetTrackForPlaylist(null),
-    [],
-  );
+    const handlePlayButtonClick = useCallback(() => {
+      if (
+        !track &&
+        (!activeRoom || (activeRoom.queue.length === 0 && !activeRoom.autoplayEnabled))
+      ) {
+        if (!expanded) onRequestExpand?.();
+        setActiveTab("SEARCH");
+        return;
+      }
+      togglePlayPause();
+    }, [track, activeRoom, expanded, onRequestExpand, togglePlayPause]);
 
-  const tabs = useMemo(
-    () =>
-      [
-        { id: "SEARCH" as DrawerTab, label: "Search", icon: Search, count: null },
-        {
-          id: "PLAYLISTS" as DrawerTab,
-          label: "Playlists",
-          icon: FolderHeart,
-          count: playlists.length + (likedTracks.length > 0 ? 1 : 0),
-        },
-        {
-          id: "QUEUE" as DrawerTab,
-          label: "Queue",
-          icon: ListMusic,
-          count: activeRoom?.queue.length ? activeRoom.queue.length : null,
-        },
-        {
-          id: "ROOMS" as DrawerTab,
-          label: "Rooms",
-          icon: Radio,
-          count: rooms.length > 0 ? rooms.length : null,
-        },
-        { id: "LYRICS" as DrawerTab, label: "Lyrics", icon: AlignLeft, count: null },
-      ] as const,
-    [playlists.length, likedTracks.length, activeRoom?.queue.length, rooms.length],
-  );
+    const handleBrowseMusic = useCallback(() => setActiveTab("SEARCH"), []);
+    const handleClosePlaylistModal = useCallback(() => setTargetTrackForPlaylist(null), []);
 
-  const isTrackLiked = track
-    ? likedKeySet.has(`${track.trackSource}:${track.externalId}`)
-    : false;
+    const tabs = useMemo(
+      () =>
+        [
+          { id: "SEARCH" as DrawerTab, label: "Search", icon: Search, count: null },
+          {
+            id: "PLAYLISTS" as DrawerTab,
+            label: "Playlists",
+            icon: FolderHeart,
+            count: playlists.length + (likedTracks.length > 0 ? 1 : 0),
+          },
+          {
+            id: "QUEUE" as DrawerTab,
+            label: "Queue",
+            icon: ListMusic,
+            count: activeRoom?.queue.length ? activeRoom.queue.length : null,
+          },
+          {
+            id: "ROOMS" as DrawerTab,
+            label: "Rooms",
+            icon: Radio,
+            count: rooms.length > 0 ? rooms.length : null,
+          },
+          { id: "LYRICS" as DrawerTab, label: "Lyrics", icon: AlignLeft, count: null },
+        ] as const,
+      [playlists.length, likedTracks.length, activeRoom?.queue.length, rooms.length],
+    );
 
-  return (
-    <section aria-label="Collaborative Team Music Player" className="min-w-0 overflow-hidden rounded-2xl border border-stone-200/85 bg-white shadow-xs dark:border-stone-800 dark:bg-stone-900">
-      <motion.div
+    const isTrackLiked = track
+      ? likedKeySet.has(`${track.trackSource}:${track.externalId}`)
+      : false;
+
+    return (
+      <motion.section
+        aria-label="Collaborative Team Music Player"
         initial={false}
         animate={{ height: expanded ? 360 : 72 }}
         transition={morphTransition}
-        className="w-full overflow-hidden flex flex-col"
+        className="w-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col"
       >
         {/* PERSISTENT MORPHING HERO HEADER (72px -> 112px) */}
         <motion.div
@@ -256,11 +230,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <p className="text-[13.5px] font-semibold leading-tight text-stone-900 dark:text-stone-100 truncate">
-                      {track
-                        ? track.title
-                        : expanded
-                          ? "Ready to Stream"
-                          : "No track selected"}
+                      {track ? track.title : expanded ? "Ready to Stream" : "No track selected"}
                     </p>
                     {track && (
                       <button
@@ -287,23 +257,22 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                   </div>
 
                   <div className="flex items-center gap-1.5 text-[11px] leading-tight text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                    <span className="truncate">
-                      {track
-                        ? track.artist
-                        : expanded
-                          ? isHost || !activeRoom
-                            ? "Search online song or paste a link below"
-                            : `Hosted by ${hostDisplayLabel}`
-                          : "Scroll up again to browse online music"}
+                    <span className="truncate" role="status">
+                      {playbackError ||
+                        (track
+                          ? track.artist
+                          : expanded
+                            ? isHost || !activeRoom
+                              ? "Search tracks or paste an HTTPS audio link"
+                              : `Hosted by ${hostDisplayLabel}`
+                            : "Expand to browse music")}
                     </span>
                     {track && !expanded && (
                       <CompactProgressCaption trackDurationSec={track.durationSec} />
                     )}
                     {activeRoom && !expanded && (
                       <>
-                        <span className="text-stone-300 dark:text-stone-600 shrink-0">
-                          ·
-                        </span>
+                        <span className="text-stone-300 dark:text-stone-600 shrink-0">·</span>
                         <span
                           title={`${activeRoom.name} (${getPrivacyShortLabel(activeRoom.privacyMode)})`}
                           className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 whitespace-nowrap shrink-0 min-w-0"
@@ -322,13 +291,13 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  {track?.trackSource === "DIRECT_AUDIO" && (autoplayBlocked || directAudioError) && activeRoom?.isPlaying && (
+                  {(autoplayBlocked || playbackError) && activeRoom?.isPlaying && (
                     <button
                       type="button"
                       onClick={resumeBlockedAudio}
                       className="h-7 px-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      {directAudioError ? "Retry audio" : "Enable audio"}
+                      {playbackError ? "Retry" : "Enable audio"}
                     </button>
                   )}
 
@@ -399,9 +368,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                     disabled={
                       (Boolean(activeRoom) && !isHost) ||
                       !activeRoom ||
-                      (!activeRoom.autoplayEnabled &&
-                        activeRoom.queue.length === 0 &&
-                        !track)
+                      (!activeRoom.autoplayEnabled && activeRoom.queue.length === 0 && !track)
                     }
                     title={
                       activeRoom && !isHost
@@ -426,11 +393,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                     transition={{ duration: 0.16, ease: "easeOut" }}
                     className="h-[40px] flex flex-col justify-between shrink-0"
                   >
-                    <ExpandedProgressScrubber
-                      track={track}
-                      isHost={isHost}
-                      onSeekTo={seekTo}
-                    />
+                    <ExpandedProgressScrubber track={track} isHost={isHost} onSeekTo={seekTo} />
 
                     <div className="h-[22px] flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -529,11 +492,6 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
             </div>
           </div>
 
-          {directAudioError && (
-            <p role="status" className="px-3 pb-2 text-xs text-rose-700 dark:text-rose-300">
-              {directAudioError}
-            </p>
-          )}
           <CompactBottomProgressBar expanded={expanded} track={track} />
         </motion.div>
 
@@ -548,19 +506,6 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
               transition={{ duration: 0.18, ease: "easeOut" }}
               className="h-[248px] shrink-0 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-2.5 space-y-2 flex flex-col"
             >
-              {activeRoom && !isHost && personalRoom && (
-                <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                  <span>Playback is managed by {hostDisplayLabel}.</span>
-                  <button
-                    type="button"
-                    onClick={() => void joinRoom(personalRoom.id)}
-                    disabled={joiningRoomId !== null}
-                    className="rounded-md border border-stone-200 px-2 py-1 font-semibold dark:border-stone-700"
-                  >
-                    Open my music room
-                  </button>
-                </div>
-              )}
               <div
                 role="tablist"
                 aria-label="Music Hub sections"
@@ -698,7 +643,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
           onClose={handleClosePlaylistModal}
           track={targetTrackForPlaylist}
         />
-      </motion.div>
-    </section>
-  );
-});
+      </motion.section>
+    );
+  },
+);

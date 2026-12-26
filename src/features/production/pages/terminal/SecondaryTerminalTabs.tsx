@@ -1,15 +1,10 @@
+import { Link, useNavigate } from "react-router-dom";
+import { useToast } from "@/shared/contexts/ToastContext";
+import { useAuth } from "@/shared/contexts/AuthContext";
+import { apiFetch } from "@/utils/api";
+import { MessageSquare } from "lucide-react";
 import React, { useMemo, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Cog,
-  Package,
-  RefreshCw,
-  Search,
-  Send,
-} from "lucide-react";
+import { Activity, AlertTriangle, Cog, RefreshCw, Search } from "lucide-react";
 import {
   Badge,
   Button,
@@ -24,264 +19,146 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  Textarea,
 } from "@/shared/ui/index";
 import type { SelectOptionItem } from "./types";
 
 interface FloorRequestTabProps {
-  frType: string;
-  onFrTypeChange: (v: string) => void;
-  frCategory: string;
-  onFrCategoryChange: (v: string) => void;
   frTitle: string;
-  onFrTitleChange: (v: string) => void;
+  onFrTitleChange: (value: string) => void;
   frQty: string;
-  onFrQtyChange: (v: string) => void;
-  frUnit: string;
-  onFrUnitChange: (v: string) => void;
-  frMachineId: string;
-  onFrMachineIdChange: (v: string) => void;
-  frDesc: string;
-  onFrDescChange: (v: string) => void;
-  frPhotoUrl: string;
-  onFrPhotoUrlChange: (v: string) => void;
-  machineOptions: SelectOptionItem[];
+  onFrQtyChange: (value: string) => void;
   isSubmittingFr: boolean;
   onSubmitFloorRequest: (e: React.FormEvent) => void;
   requests: any[];
+  supervisor: boolean;
   closingFrId: string | null;
   onCloseFloorRequest: (id: string) => void;
-  loadingDashboard: boolean;
   onRefresh: () => void;
+  loadingDashboard: boolean;
 }
 
-export function FloorRequestTab({
-  frType,
-  onFrTypeChange,
-  frCategory,
-  onFrCategoryChange,
-  frTitle,
-  onFrTitleChange,
-  frQty,
-  onFrQtyChange,
-  frUnit,
-  onFrUnitChange,
-  frMachineId,
-  onFrMachineIdChange,
-  frDesc,
-  onFrDescChange,
-  frPhotoUrl,
-  onFrPhotoUrlChange,
-  machineOptions,
-  isSubmittingFr,
-  onSubmitFloorRequest,
-  requests,
-  closingFrId,
-  onCloseFloorRequest,
-  loadingDashboard,
-  onRefresh,
-}: FloorRequestTabProps) {
+export function FloorRequestTab(p: FloorRequestTabProps) {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const [opening, setOpening] = useState<string | null>(null);
+  async function contact(note: any) {
+    if (opening) return;
+    setOpening(note.id);
+    try {
+      const result = await apiFetch(
+        "/api/chat/threads",
+        {
+          method: "POST",
+          body: JSON.stringify({ is_group: false, participants: [note.requested_by] }),
+        },
+        user?.username,
+      );
+      if (!result.ok || !result.data?.id)
+        throw new Error("Unable to open the operator conversation.");
+      const draft = `Shop Floor · ${note.request_code}\n${note.item_name || note.title} × ${note.qty_required}${note.project_name ? "\nProject: " + note.project_name : ""}`;
+      navigate("/team?tab=messages", {
+        state: { floorDraft: { id: result.data.id, draft, owner: user?.username } },
+      });
+    } catch {
+      showToast("Could not open chat. Check your connection and try again.", "error");
+    } finally {
+      setOpening(null);
+    }
+  }
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-      <Card className="lg:col-span-5" padding="lg">
-        <CardHeader
-          title="Create Floor Request"
-          subtitle="Request materials, tooling, or support"
-          icon={<Package />}
-        />
-        <form onSubmit={onSubmitFloorRequest} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
-              label="Request Type"
-              value={frType}
-              onChange={(e) => onFrTypeChange(e.target.value)}
-              options={[
-                { value: "MATERIAL", label: "Material Shortage (Auto-PR)" },
-                { value: "TOOL", label: "Tool / Fixture" },
-                { value: "MACHINE", label: "Machine Assistance" },
-                { value: "QC_CHECK", label: "QC Inspection" },
-                { value: "SAFETY", label: "Safety Equipment" },
-                { value: "MAINTENANCE", label: "Maintenance" },
-                { value: "DOCUMENT", label: "Drawing / Revision" },
-                { value: "OTHER", label: "Other Issue" },
-              ]}
-            />
-            <Select
-              label="Urgency Level"
-              value={frCategory}
-              onChange={(e) => onFrCategoryChange(e.target.value)}
-              options={[
-                { value: "URGENT", label: "Urgent (Line Blocker)" },
-                { value: "NORMAL", label: "Normal Priority" },
-                { value: "LOW", label: "Low Priority" },
-              ]}
-            />
-          </div>
-
+    <div className="space-y-4 min-w-0">
+      <Card className="p-5">
+        <h2 className="text-base font-bold">Note to supervisor</h2>
+        <p className="text-sm text-stone-500 mt-1">
+          For information only. Use{" "}
+          <Link className="underline font-semibold" to="/general-requests">
+            General Request
+          </Link>{" "}
+          for procurement.
+        </p>
+        <form
+          onSubmit={p.onSubmitFloorRequest}
+          className="mt-4 grid sm:grid-cols-[minmax(0,1fr)_8rem_auto] gap-3 items-end"
+        >
           <Input
-            label="Request Title"
-            placeholder="e.g. 20 pcs Steel Plate 5mm for Station 2"
-            value={frTitle}
-            onChange={(e) => onFrTitleChange(e.target.value)}
+            label="Item name"
+            maxLength={160}
             required
+            value={p.frTitle}
+            onChange={(e) => p.onFrTitleChange(e.target.value)}
           />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Quantity Needed"
-              type="number"
-              placeholder="e.g. 20"
-              value={frQty}
-              onChange={(e) => onFrQtyChange(e.target.value)}
-              className="font-mono tabular-nums"
-            />
-            <Input
-              label="Unit of Measure (UOM)"
-              placeholder="PCS / KG / MTR"
-              value={frUnit}
-              onChange={(e) => onFrUnitChange(e.target.value)}
-            />
-          </div>
-
-          <Select
-            label="Related Machine (Optional)"
-            searchable
-            value={frMachineId}
-            onChange={(e) => onFrMachineIdChange(e.target.value)}
-            options={machineOptions}
-          />
-
-          <Textarea
-            label="Description"
-            rows={3}
-            placeholder="Include WOT, station, or material specifications..."
-            value={frDesc}
-            onChange={(e) => onFrDescChange(e.target.value)}
-          />
-
           <Input
-            label="Photo URL (Optional)"
-            placeholder="https://..."
-            value={frPhotoUrl}
-            onChange={(e) => onFrPhotoUrlChange(e.target.value)}
+            label="Quantity"
+            type="number"
+            min={1}
+            step={1}
+            required
+            value={p.frQty}
+            onChange={(e) => p.onFrQtyChange(e.target.value)}
           />
-
-          <Button
-            type="submit"
-            variant="primary"
-            fullWidth
-            isLoading={isSubmittingFr}
-            leftIcon={<Send />}
-          >
-            Submit Floor Request
+          <Button type="submit" isLoading={p.isSubmittingFr}>
+            Send note
           </Button>
         </form>
       </Card>
-
-      <Card className="lg:col-span-7" padding="lg">
-        <CardHeader
-          title="Recent Floor Requests"
-          subtitle="Material and support request status"
-          icon={<Clock />}
-          actions={
-            <Button
-              variant="secondary"
-              size="xs"
-              leftIcon={<RefreshCw />}
-              isLoading={loadingDashboard}
-              onClick={onRefresh}
-            >
-              Refresh
-            </Button>
-          }
-        />
-
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Code & Type</TableHead>
-              <TableHead>Request Summary</TableHead>
-              <TableHead className="text-right">Qty</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Action</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {requests.length === 0 ? (
-              <TableEmpty
-                colSpan={5}
-                message="No active floor requests."
-                icon={<Package />}
-              />
-            ) : (
-              requests.map((r) => {
-                const isFulfilled = r.status === "FULFILLED" || r.status === "RESOLVED";
-                const isClosed = r.status === "CLOSED";
-                const statusVariant = isClosed
-                  ? "neutral"
-                  : isFulfilled
-                    ? "success"
-                    : r.status === "IN_PROGRESS" || r.status === "ACKNOWLEDGED"
-                      ? "info"
-                      : "warning";
-
-                return (
-                  <TableRow key={r.id}>
-                    <TableCell className="whitespace-nowrap">
-                      <span className="font-mono tabular-nums font-bold text-stone-900 block">
-                        {r.request_code || "FR"}
-                      </span>
-                      <span className="text-[10px] text-stone-500 uppercase font-semibold">
-                        {r.type || "MATERIAL"} · {r.category || "NORMAL"}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <p className="font-bold text-stone-900 text-xs">{r.title}</p>
-                      {r.description && (
-                        <p className="text-[11px] text-stone-500 line-clamp-1 mt-0.5">
-                          {r.description}
-                        </p>
-                      )}
-                      {(r.pr_number || r.auto_pr || r.pr_id) && (
-                        <span className="inline-block mt-1 text-[10px] font-mono tabular-nums text-emerald-700 font-semibold">
-                          Auto-PR: {r.pr_number || "PR-AUTO"}
-                        </span>
-                      )}
-                      {r.fulfillment_notes && (
-                        <p className="text-[10.5px] text-emerald-700 font-medium mt-0.5">
-                          Fulfillment: {r.fulfillment_notes}
-                        </p>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right font-mono tabular-nums whitespace-nowrap">
-                      {r.qty_required ? `${r.qty_required} ${r.unit || "PCS"}` : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={statusVariant} size="sm">
-                        {r.status || "OPEN"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
-                      {isFulfilled && !isClosed ? (
-                        <Button
-                          variant="primary"
-                          size="xs"
-                          isLoading={closingFrId === r.id}
-                          leftIcon={<CheckCircle2 />}
-                          onClick={() => onCloseFloorRequest(r.id)}
-                        >
-                          Confirm Receipt
-                        </Button>
-                      ) : (
-                        <span className="text-[11px] text-stone-400 font-mono">—</span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+      <Card className="p-5 min-w-0">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">Floor notes</h2>
+          <Button
+            variant="secondary"
+            size="icon-sm"
+            onClick={p.onRefresh}
+            disabled={p.loadingDashboard}
+            title="Refresh notes"
+            aria-label="Refresh notes"
+          >
+            <RefreshCw className="size-4" />
+          </Button>
+        </div>
+        {!p.requests.length && <p className="py-5 text-sm text-stone-500">No notes yet.</p>}
+        {p.requests.map((r) => (
+          <div
+            key={r.id}
+            className="flex items-center flex-wrap gap-3 border-t mt-3 pt-3 border-stone-100"
+          >
+            <div className="flex-1 min-w-32 break-words">
+              <p className="font-semibold">
+                {r.item_name || r.title} × {r.qty_required ?? "—"}
+              </p>
+              <p className="text-xs text-stone-500">
+                {[r.request_code, r.requested_by, r.project_name, r.created_at]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              {r.description && <p className="text-sm">{r.description}</p>}
+            </div>
+            <span className="text-xs font-medium">{r.status}</span>
+            {p.supervisor && r.requested_by && r.requested_by !== user?.username && (
+              <Button
+                variant="secondary"
+                size="icon-sm"
+                title={`Message ${r.requested_by}`}
+                aria-label={`Message ${r.requested_by}`}
+                disabled={!!opening}
+                onClick={() => contact(r)}
+              >
+                <MessageSquare className="size-4" />
+              </Button>
             )}
-          </TableBody>
-        </Table>
+            {((p.supervisor && r.type === "NOTE" && r.status !== "CLOSED") ||
+              r.status === "FULFILLED") && (
+              <Button
+                variant="secondary"
+                size="xs"
+                isLoading={p.closingFrId === r.id}
+                onClick={() => p.onCloseFloorRequest(r.id)}
+              >
+                Close
+              </Button>
+            )}
+          </div>
+        ))}
       </Card>
     </div>
   );
@@ -292,10 +169,7 @@ interface FleetStatusTabProps {
   onReportBreakdown: (machineId: string) => void;
 }
 
-export function FleetStatusTab({
-  machines,
-  onReportBreakdown,
-}: FleetStatusTabProps) {
+export function FleetStatusTab({ machines, onReportBreakdown }: FleetStatusTabProps) {
   const [fleetSearch, setFleetSearch] = useState("");
   const [fleetStatusFilter, setFleetStatusFilter] = useState("ALL");
 
@@ -306,9 +180,15 @@ export function FleetStatusTab({
       if (fleetStatusFilter !== "ALL" && status !== fleetStatusFilter) return false;
       if (!q) return true;
       return (
-        String(m.item_code || "").toLowerCase().includes(q) ||
-        String(m.name || "").toLowerCase().includes(q) ||
-        String(m.machine_category || "").toLowerCase().includes(q)
+        String(m.item_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(m.name || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(m.machine_category || "")
+          .toLowerCase()
+          .includes(q)
       );
     });
   }, [machines, fleetSearch, fleetStatusFilter]);

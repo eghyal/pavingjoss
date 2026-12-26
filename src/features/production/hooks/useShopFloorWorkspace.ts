@@ -190,14 +190,8 @@ export function useShopFloorWorkspace() {
   const [isOpeningFgrId, setIsOpeningFgrId] = useState<string | null>(null);
 
   // Floor Request Form State
-  const [frType, setFrType] = useState<string>("MATERIAL");
-  const [frCategory, setFrCategory] = useState<string>("URGENT");
   const [frTitle, setFrTitle] = useState("");
-  const [frDesc, setFrDesc] = useState("");
   const [frQty, setFrQty] = useState("");
-  const [frUnit, setFrUnit] = useState("PCS");
-  const [frMachineId, setFrMachineId] = useState("");
-  const [frPhotoUrl, setFrPhotoUrl] = useState("");
   const [isSubmittingFr, setIsSubmittingFr] = useState(false);
   const [closingFrId, setClosingFrId] = useState<string | null>(null);
 
@@ -824,33 +818,24 @@ export function useShopFloorWorkspace() {
 
   const handleSubmitFloorRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!frTitle.trim()) {
-      showToast("Enter a floor request title", "error");
+    if (isSubmittingFr) return;
+    if (!frTitle.trim() || !Number.isSafeInteger(Number(frQty)) || Number(frQty)<1) {
+      showToast("Enter an item name and a positive whole quantity", "error");
       return;
     }
     try {
       setIsSubmittingFr(true);
       const payload = {
-        type: frType,
-        category: frCategory,
-        title: frTitle.trim(),
-        description: frDesc.trim(),
-        qty_required: frQty ? Number(frQty) : null,
-        unit: frUnit,
+        item_name: frTitle.trim(), qty_required: Number(frQty),
         project_id: selectedProjectId || undefined,
-        machine_id: frMachineId || undefined,
-        photo_urls: frPhotoUrl.trim() ? [frPhotoUrl.trim()] : [],
-        requested_by: operatorName,
-        auto_pr: frType === "MATERIAL",
+        station_id: terminalStationId || undefined,
       };
 
       if (isOffline) {
         await queueRequest("/api/floor-requests", "POST", payload);
         showToast("Offline mode: Floor request queued for sync.", "success");
         setFrTitle("");
-        setFrDesc("");
         setFrQty("");
-        setFrPhotoUrl("");
         return;
       }
 
@@ -863,9 +848,7 @@ export function useShopFloorWorkspace() {
         const reqCode = bodyData?.request_code || bodyData?.data?.request_code || res.request_code || "FR";
         showToast(bodyData?.message || res.message || `Floor Request [${reqCode}] submitted.`, "success");
         setFrTitle("");
-        setFrDesc("");
         setFrQty("");
-        setFrPhotoUrl("");
         loadWorkspaceData(true);
       } else {
         throw new Error(bodyData?.error || res.error || "Failed to submit floor request");
@@ -892,7 +875,7 @@ export function useShopFloorWorkspace() {
       });
       const bodyData = res?.data && typeof res.data === "object" ? res.data : res;
       if (res?.ok || bodyData?.success) {
-        showToast(bodyData?.message || res.message || "Material receipt confirmed.", "success");
+        showToast(bodyData?.message || res.message || "Note closed.", "success");
         loadWorkspaceData(true);
       } else {
         throw new Error(bodyData?.error || res.error || "Failed to close floor request");
@@ -1177,22 +1160,10 @@ export function useShopFloorWorkspace() {
     isSubmittingNdp,
     handleSubmitNDP,
     handleJumpToIssueNdp,
-    frType,
-    setFrType,
-    frCategory,
-    setFrCategory,
     frTitle,
     setFrTitle,
     frQty,
     setFrQty,
-    frUnit,
-    setFrUnit,
-    frMachineId,
-    setFrMachineId,
-    frDesc,
-    setFrDesc,
-    frPhotoUrl,
-    setFrPhotoUrl,
     isSubmittingFr,
     handleSubmitFloorRequest,
     requests: safeRequests,

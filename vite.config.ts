@@ -356,7 +356,7 @@ function lightweightPwaPlugin(): Plugin {
     ],
   };
 
-  const swSource = `const CACHE_PREFIX = 'pavingjoss-v2';
+  const swSource = `const CACHE_PREFIX = 'pavingjoss-v3';
 const FONT_CACHE = CACHE_PREFIX + '-fonts';
 const API_CACHE = CACHE_PREFIX + '-api';
 const ASSET_CACHE = CACHE_PREFIX + '-assets';
@@ -406,19 +406,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Reviews include the current customer's own rating. Never persist them.
+  if (url.pathname.startsWith('/api/shop/products/') || req.cache === 'no-store') return;
   if (url.origin === self.location.origin && /^\\/api\\/(public|shop\\/products)/i.test(url.pathname)) {
     event.respondWith(
       caches.open(API_CACHE).then((cache) =>
         cache.match(req).then((cached) => {
           const networkPromise = fetch(req)
             .then((res) => {
-              if (res && res.status === 200) {
-                cache.put(req, res.clone());
+              if (res && res.status === 200 && !/no-store|private/i.test(res.headers.get('cache-control') || '')) {
+                cache.put(req, res.clone()).catch(() => {});
               }
               return res;
             })
-            .catch(() => cached);
-          return cached || networkPromise;
+            .catch(() => cached || Response.error());
+          return url.pathname === '/api/shop/products' ? networkPromise : cached || networkPromise;
         })
       )
     );

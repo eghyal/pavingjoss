@@ -1,3 +1,4 @@
+import "./migration.css";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Cloud,
@@ -511,7 +512,7 @@ export default function CloudMigrationHub() {
   }, [filteredTables]);
 
   return (
-    <div className="space-y-6 pb-20 animate-in fade-in duration-500">
+    <div className="cloud-migration w-full max-w-full min-w-0 space-y-6 pb-20 animate-in fade-in duration-500">
       <PageHeader
         title="Cloud Migration & Sync"
         subtitle="Cloud synchronization & schema status"
@@ -632,8 +633,8 @@ export default function CloudMigrationHub() {
       </div>
 
       {/* Mode & Queue Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <Tabs
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 max-w-full overflow-x-auto"><Tabs
           activeId={activeTab}
           onChange={setActiveTab}
           items={[
@@ -665,10 +666,10 @@ export default function CloudMigrationHub() {
               badge: lastSummary?.results?.length || 0,
             },
           ]}
-        />
+        /></div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-stone-100 border border-stone-200/80">
+        <div className="flex flex-wrap max-w-full items-center gap-2">
+          <div className="inline-flex flex-wrap max-w-full items-center p-0.5 rounded-xl bg-stone-100 border border-stone-200/80">
             {(
               [
                 { id: "HYBRID_SYNC", label: "Write-Through" },

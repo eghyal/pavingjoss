@@ -220,7 +220,7 @@ export function CartDrawer({
   return (
     <div
       data-lenis-prevent=""
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-hidden"
+      className="fixed inset-0 z-50 flex items-center justify-end overflow-hidden"
     >
       {/* Soft Neutral Backdrop */}
       <div
@@ -231,7 +231,7 @@ export function CartDrawer({
       {/* Modern Window Modal Container */}
       <div
         data-lenis-prevent=""
-        className="relative w-full max-w-3xl bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-stone-200 flex flex-col max-h-[92dvh] overflow-hidden animate-in zoom-in-95 duration-150 z-10"
+        className="relative w-[92vw] max-w-xl bg-white rounded-l-3xl shadow-2xl border border-stone-200 flex flex-col h-[100dvh] overflow-hidden motion-safe:animate-in motion-safe:slide-in-from-right duration-300 z-10"
       >
         {/* Window Header */}
         <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between bg-white shrink-0">

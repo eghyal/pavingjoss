@@ -392,7 +392,6 @@ export function PublicTopExperience({
                       : `${ornamentPosX}% ${ornamentPosY}%`,
                 }}
                 referrerPolicy="no-referrer"
-                crossOrigin="anonymous"
               />
             )}
           </div>
@@ -424,7 +423,10 @@ export function PublicHeader({
   useEffect(() => {
     const header = headerRef.current;
     if (!header || !landing) return;
-    const update = () => header.toggleAttribute("data-compact", window.scrollY > 48);
+    const update = () => {
+      if (window.scrollY > 64) header.toggleAttribute("data-compact", true);
+      else if (window.scrollY < 28) header.toggleAttribute("data-compact", false);
+    };
     update();
     window.addEventListener("scroll", update, { passive: true });
     return () => window.removeEventListener("scroll", update);
@@ -525,6 +527,7 @@ export function PublicHeader({
           >
             <Link
               to="/"
+              title="Beranda" aria-label="Beranda"
               data-active={location.pathname === "/" ? "true" : "false"}
               className={cn(
                 "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",
@@ -545,6 +548,7 @@ export function PublicHeader({
             </Link>
             <Link
               to="/careers"
+              title="Karir" aria-label="Karir"
               data-active={location.pathname === "/careers" ? "true" : "false"}
               className={cn(
                 "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",
@@ -565,6 +569,7 @@ export function PublicHeader({
             </Link>
             <Link
               to="/shop"
+              title="Toko Pabrik" aria-label="Toko Pabrik"
               data-active={location.pathname === "/shop" ? "true" : "false"}
               className={cn(
                 "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",

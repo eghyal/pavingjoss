@@ -414,6 +414,13 @@ export const ShopCmsEditor: React.FC = () => {
                     </div>
 
                     <Input
+                      label="Shopfront Mobile banner (HTTPS or site path, 1300 × 500 px)"
+                      placeholder="/images/promo.webp"
+                      value={cms.promo_mobile_image_url ?? ""}
+                      onChange={(e) => setCms({ ...cms, promo_mobile_image_url: e.target.value })}
+                    />
+
+                    <Input
                       label="Promo Campaign Title"
                       value={cms.promo_title}
                       onChange={(e) =>

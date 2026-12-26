@@ -1,4 +1,6 @@
 export interface ShopProduct {
+  rating?:number|null;
+  review_count?:number;
   id: string;
   item_code: string;
   name: string;

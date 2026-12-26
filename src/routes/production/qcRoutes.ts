@@ -1463,7 +1463,6 @@ qcRouter.post("/api/production/ndp/cascade", (req, res) => {
       description,
       urgency,
       reported_by,
-      auto_request_replacement,
     } = req.body;
 
     if (!project_id || !bop_id) {
@@ -1674,33 +1673,7 @@ qcRouter.post("/api/production/ndp/cascade", (req, res) => {
           }
         }
 
-        // Auto-create urgent Material Replacement Floor Request to Warehouse/Procurement
-        if (auto_request_replacement !== false) {
-          try {
-            const frId = `FR-NG-${Date.now().toString(36).toUpperCase()}`;
-            const reqCode = `FR-NG-${Math.floor(1000 + Math.random() * 9000)}`;
-            const itemTitle = `${affected_item_code ? `[${affected_item_code}] ` : ""}${affected_item_name || "Defective Material Replacement"}`;
-            const reasonStr = `Material NG detected on shop floor (${primaryNdpCode}): ${description || "Replace defective batch"}`;
-            db.prepare(`
-              INSERT INTO floor_requests (
-                id, request_code, type, category, status, requested_by, station_id, project_id, process_id,
-                title, description, item_name, qty_required, reason, created_at
-              ) VALUES (?, ?, 'MATERIAL', 'CRITICAL', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            `).run(
-              frId,
-              reqCode,
-              actor,
-              primaryStep?.station_id || "STN-01",
-              project_id,
-              bop_id,
-              `URGENT NG REPLACEMENT: ${itemTitle}`,
-              reasonStr,
-              itemTitle,
-              Math.max(1, Number(ng_qty) || 1),
-              reasonStr
-            );
-          } catch (e) {}
-        }
+
       }
     })();
 

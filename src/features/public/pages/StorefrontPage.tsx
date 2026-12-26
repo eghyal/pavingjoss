@@ -1,3 +1,7 @@
+import { Heart, LayoutGrid, List as ListIcon, GalleryVertical } from "lucide-react";
+import { useWishlist } from "../components/shop/useWishlist";
+import { ProductReviews } from "../components/shop/ProductReviews";
+import type { CatalogMode } from "../components/shop/ProductCard";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ShopHeader } from "@/features/public/components/shop/ShopHeader";
 import {
@@ -12,7 +16,10 @@ import { CartDrawer } from "@/features/public/components/shop/CartDrawer";
 import { CheckoutModal } from "@/features/public/components/shop/CheckoutModal";
 import { OrderSuccessModal } from "@/features/public/components/shop/OrderSuccessModal";
 import { OrderTrackingModal } from "@/features/public/components/shop/OrderTrackingModal";
-import { CustomerAuthModal, PendingAuthAction } from "@/features/public/components/shop/CustomerAuthModal";
+import {
+  CustomerAuthModal,
+  PendingAuthAction,
+} from "@/features/public/components/shop/CustomerAuthModal";
 import { CustomerProfileModal } from "@/features/public/components/shop/CustomerProfileModal";
 import { StorefrontRfqModal } from "@/features/public/components/shop/StorefrontRfqModal";
 import { Badge } from "@/shared/ui/Badge";
@@ -35,14 +42,25 @@ import {
 import { useToast } from "@/shared/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
 import { fetchJsonWithSmartCache, invalidateSmartCache } from "@/utils/clientCache";
-import { trackPageView, trackSearch, trackFilter, trackProductView, trackCartAdd, rotateVisitorSession } from "@/services/visitorAnalyticsService";
+import {
+  trackPageView,
+  trackSearch,
+  trackFilter,
+  trackProductView,
+  trackCartAdd,
+  rotateVisitorSession,
+} from "@/services/visitorAnalyticsService";
 import {
   DEFAULT_SHOP_CMS,
   mergeShopCms,
   ShopCmsConfig,
   ShopBundleItem,
 } from "@/constants/cmsDefaults";
-import { getLatestCmsSnapshot, recordServerCmsSnapshot, subscribeToCmsUpdates } from "@/utils/cmsLiveSync";
+import {
+  getLatestCmsSnapshot,
+  recordServerCmsSnapshot,
+  subscribeToCmsUpdates,
+} from "@/utils/cmsLiveSync";
 import { subscribeToCatalogUpdates } from "@/utils/shopLiveSync";
 import { gsap, useGSAP } from "@/utils/gsapSetup";
 import { useSmoothScroll } from "@/shared/contexts/SmoothScrollContext";
@@ -89,6 +107,10 @@ export default function Shop() {
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [mode, setMode] = useState<CatalogMode>("grid");
+  const [savedOnly, setSavedOnly] = useState(false);
+  const wishlist = useWishlist(customer?.shop_customer_id || customer?.id);
+  const shown = savedOnly ? products.filter((p) => wishlist.ids.includes(p.id)) : products;
   const [sortBy, setSortBy] = useState<string>("popular");
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -120,7 +142,9 @@ export default function Shop() {
 
   // Contact Person & Project RFQ Modal State
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
-  const [selectedProductForContact, setSelectedProductForContact] = useState<ShopProduct | null>(null);
+  const [selectedProductForContact, setSelectedProductForContact] = useState<ShopProduct | null>(
+    null,
+  );
   const [rfqPrefill, setRfqPrefill] = useState<{ qty?: string; notes?: string } | null>(null);
 
   const getSavedOrderNumbers = (): string[] => {
@@ -209,7 +233,10 @@ export default function Shop() {
       .then(async (res) => {
         const json = await res.json().catch(() => null);
         if (!res.ok) {
-          if (!controller.signal.aborted && (res.status === 401 || res.status === 403 || res.status === 404)) {
+          if (
+            !controller.signal.aborted &&
+            (res.status === 401 || res.status === 403 || res.status === 404)
+          ) {
             localStorage.removeItem("shop_customer_session_v1");
             setCustomer(null);
           }
@@ -273,7 +300,9 @@ export default function Shop() {
   }, [cartItems, customer?.id]);
 
   const isInitialSearchMount = useRef(true);
-  const fetchProductsRef = useRef<((opts?: { forceRefresh?: boolean }) => Promise<void>) | null>(null);
+  const fetchProductsRef = useRef<((opts?: { forceRefresh?: boolean }) => Promise<void>) | null>(
+    null,
+  );
 
   const applyCatalogResponse = (json: any) => {
     if (json?.success) {
@@ -292,7 +321,9 @@ export default function Shop() {
     }
   };
 
+  const catalogRequest = useRef(0);
   const fetchProducts = async (options?: { forceRefresh?: boolean }) => {
+    const request = ++catalogRequest.current;
     setHasError(false);
     const params = new URLSearchParams();
     if (selectedCategory && selectedCategory !== "ALL") {
@@ -315,16 +346,19 @@ export default function Shop() {
         ttlMs: 10_000,
         forceRefresh: options?.forceRefresh,
         onRevalidate: (freshJson) => {
-          applyCatalogResponse(freshJson);
+          if (request === catalogRequest.current) applyCatalogResponse(freshJson);
         },
       });
-      applyCatalogResponse(json);
+      if (request === catalogRequest.current) applyCatalogResponse(json);
     } catch (err) {
+      if (request !== catalogRequest.current) return;
       console.error("Failed to load shop products:", err);
       setHasError(true);
     } finally {
-      setIsLoading(false);
-      refreshScrollTrigger();
+      if (request === catalogRequest.current) {
+        setIsLoading(false);
+        refreshScrollTrigger();
+      }
     }
   };
 
@@ -332,12 +366,9 @@ export default function Shop() {
 
   useEffect(() => {
     trackPageView("SHOP", "Katalog Produk & Toko Online Paving Joss", "/shop");
-    const unsubscribeLive = subscribeToCmsUpdates<Partial<ShopCmsConfig>>(
-      "shop",
-      (data) => {
-        setShopCms(mergeShopCms(data));
-      },
-    );
+    const unsubscribeLive = subscribeToCmsUpdates<Partial<ShopCmsConfig>>("shop", (data) => {
+      setShopCms(mergeShopCms(data));
+    });
 
     const unsubscribeCatalog = subscribeToCatalogUpdates(() => {
       invalidateSmartCache("/api/shop/products");
@@ -420,20 +451,34 @@ export default function Shop() {
         return;
       }
 
+      if (
+        (cartItems.find((line) => line.product.id === product.id)?.qty || 0) + qty >
+        product.available_qty
+      ) {
+        showToast("Jumlah melebihi stok tersedia.", "error");
+        return;
+      }
       trackCartAdd(product, qty);
       addToCart(product, qty);
     },
-    [addToCart, handleOpenRfqModal],
+    [addToCart, handleOpenRfqModal, cartItems, showToast],
   );
 
   const handleInstantBuy = useCallback(
     (product: ShopProduct, qty: number) => {
+      if (
+        (cartItems.find((line) => line.product.id === product.id)?.qty || 0) + qty >
+        product.available_qty
+      ) {
+        showToast("Jumlah melebihi stok tersedia.", "error");
+        return;
+      }
       trackCartAdd(product, qty);
       addToCart(product, qty);
       setIsCartOpen(false);
       setIsCheckoutOpen(true);
     },
-    [addToCart],
+    [addToCart, cartItems, showToast],
   );
 
   const promoProducts = useMemo(
@@ -460,7 +505,11 @@ export default function Shop() {
     fetchCustomerOrders(newCustomer);
 
     // Hydrate any saved server cart snapshot items into the customer's cart
-    if (Array.isArray(newCustomer?.cart_snapshot) && newCustomer.cart_snapshot.length > 0 && products.length > 0) {
+    if (
+      Array.isArray(newCustomer?.cart_snapshot) &&
+      newCustomer.cart_snapshot.length > 0 &&
+      products.length > 0
+    ) {
       hydrateFromSnapshot(newCustomer.cart_snapshot, products, newCustomer.id);
     }
 
@@ -568,7 +617,7 @@ export default function Shop() {
         (p) =>
           p.id === item.item_id ||
           (p.item_code && p.item_code === item.item_code) ||
-          p.name === item.item_name
+          p.name === item.item_name,
       );
 
       const qtyToBuy = Math.max(1, Number(item.qty) || 1);
@@ -680,7 +729,7 @@ export default function Shop() {
 
   useStaggerBatch(productsGridRef, {
     selector: "[data-gsap-card]",
-    deps: [isLoading, products.length, selectedCategory, sortBy],
+    deps: [isLoading, shown.length, selectedCategory, sortBy, mode, savedOnly],
   });
 
   useStaggerBatch(infoSectionsRef, {
@@ -689,9 +738,14 @@ export default function Shop() {
   });
 
   return (
-    <div {...sceneProps} className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased">
+    <div
+      {...sceneProps}
+      className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased"
+    >
       {/* Unified Light-Gray ASCII Marquee Top Bar + Annual Event Ornament Banner & Scene Theme */}
-      <PublicTopExperience landing cmsOverride={publicCms}
+      <PublicTopExperience
+        landing
+        cmsOverride={publicCms}
         extraAnnouncementText={
           shopCms.announcement_enabled && shopCms.announcement_text
             ? shopCms.announcement_text
@@ -722,8 +776,18 @@ export default function Shop() {
             <h1 className="shop-hero-stagger">{shopCms.header_title}</h1>
             <p className="shop-hero-stagger brand-description">{shopCms.header_subtitle}</p>
             <div className="shop-hero-stagger shop-trust">
-              {shopCms.trust_badge_1 && <span><ShieldCheck size={17} />{shopCms.trust_badge_1}</span>}
-              {shopCms.trust_badge_2 && <span><Truck size={17} />{shopCms.trust_badge_2}</span>}
+              {shopCms.trust_badge_1 && (
+                <span>
+                  <ShieldCheck size={17} />
+                  {shopCms.trust_badge_1}
+                </span>
+              )}
+              {shopCms.trust_badge_2 && (
+                <span>
+                  <Truck size={17} />
+                  {shopCms.trust_badge_2}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -743,6 +807,14 @@ export default function Shop() {
                 : undefined
             }
           >
+            {shopCms.promo_mobile_image_url &&
+              /^(https:\/\/|\/(?!\/))/i.test(shopCms.promo_mobile_image_url) && (
+                <img
+                  src={shopCms.promo_mobile_image_url}
+                  alt=""
+                  className="w-full md:w-1/3 max-h-52 object-contain rounded-xl"
+                />
+              )}
             <div className="space-y-1.5 max-w-2xl">
               {shopCms.promo_badge && (
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/85 block">
@@ -769,77 +841,72 @@ export default function Shop() {
         )}
 
         {/* Curated Project Bundles Section (CMS Controlled) */}
-        {shopCms.show_bundles &&
-          Array.isArray(shopCms.bundles) &&
-          shopCms.bundles.length > 0 && (
-            <section className="mb-8 sm:mb-10">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
-                <div>
-                  <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
-                    <Package className="w-5 h-5 text-[#b02524]" />
-                    <span>{shopCms.bundles_section_title}</span>
-                  </h2>
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    {shopCms.bundles_section_subtitle}
-                  </p>
-                </div>
+        {shopCms.show_bundles && Array.isArray(shopCms.bundles) && shopCms.bundles.length > 0 && (
+          <section className="mb-8 sm:mb-10">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+              <div>
+                <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
+                  <Package className="w-5 h-5 text-[#b02524]" />
+                  <span>{shopCms.bundles_section_title}</span>
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">{shopCms.bundles_section_subtitle}</p>
               </div>
+            </div>
 
-              <div ref={bundlesGridRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {shopCms.bundles.map((bundle, idx) => (
-                  <div
-                    key={bundle.id || idx}
-                    data-gsap-card
-                    className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-stone-500 font-semibold">
-                          {bundle.area_coverage}
+            <div
+              ref={bundlesGridRef}
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+            >
+              {shopCms.bundles.map((bundle, idx) => (
+                <div
+                  key={bundle.id || idx}
+                  data-gsap-card
+                  className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-stone-500 font-semibold">{bundle.area_coverage}</span>
+                      {bundle.saving_badge && (
+                        <span className="text-emerald-700 font-extrabold">
+                          {bundle.saving_badge}
                         </span>
-                        {bundle.saving_badge && (
-                          <span className="text-emerald-700 font-extrabold">
-                            {bundle.saving_badge}
-                          </span>
-                        )}
-                      </div>
-
-                      <h3 className="text-base font-black text-stone-900 leading-snug">
-                        {bundle.name}
-                      </h3>
-
-                      <p className="text-xs font-semibold text-[#b02524]">
-                        {bundle.target_use}
-                      </p>
-
-                      <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
-                        {bundle.items_summary}
-                      </p>
+                      )}
                     </div>
 
-                    <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="text-xs font-bold uppercase text-stone-600 block">
-                          Estimasi Harga Paket
-                        </span>
-                        <span className="text-base font-black text-stone-900 font-mono tabular-nums">
-                          {formatIDR(bundle.bundle_price)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectBundleForRfq(bundle)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                      >
-                        <span>Pesan Paket</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <h3 className="text-base font-black text-stone-900 leading-snug">
+                      {bundle.name}
+                    </h3>
+
+                    <p className="text-xs font-semibold text-[#b02524]">{bundle.target_use}</p>
+
+                    <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
+                      {bundle.items_summary}
+                    </p>
                   </div>
-                ))}
-              </div>
-            </section>
-          )}
+
+                  <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold uppercase text-stone-600 block">
+                        Estimasi Harga Paket
+                      </span>
+                      <span className="text-base font-black text-stone-900 font-mono tabular-nums">
+                        {formatIDR(bundle.bundle_price)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectBundleForRfq(bundle)}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    >
+                      <span>Pesan Paket</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {/* Controls Bar: Categories & Sorting */}
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
           {/* Category Chips with smooth touch swipe */}
@@ -872,7 +939,9 @@ export default function Shop() {
           {/* Sort Selector & Product Count */}
           <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
             <span className="text-xs font-medium text-stone-500">
-              Menampilkan <KpiCounter value={products.length} className="font-bold font-mono text-stone-900" /> Produk
+              Menampilkan{" "}
+              <KpiCounter value={shown.length} className="font-bold font-mono text-stone-900" />{" "}
+              Produk
             </span>
 
             <div className="relative flex items-center">
@@ -910,6 +979,41 @@ export default function Shop() {
           </div>
         </div>
 
+        <div className="mb-4 flex items-center flex-wrap gap-2">
+          {(
+            [
+              ["grid", "Grid", LayoutGrid],
+              ["list", "Daftar", ListIcon],
+              ["feed", "Feed", GalleryVertical],
+            ] as const
+          ).map(([value, label, Icon]) => (
+            <button
+              key={value}
+              title={label}
+              aria-label={label}
+              aria-pressed={mode === value}
+              className="shop-filter"
+              onClick={() => setMode(value)}
+            >
+              <Icon size={18} />
+            </button>
+          ))}
+          <button
+            aria-pressed={savedOnly}
+            className="shop-filter inline-flex gap-2 items-center ml-auto"
+            onClick={() => {
+              setSavedOnly(!savedOnly);
+              if (!savedOnly) wishlist.refresh();
+            }}
+          >
+            <Heart size={16} /> Favorit ({wishlist.ids.length})
+          </button>
+          {wishlist.error && (
+            <button className="text-red-700 text-xs" onClick={wishlist.refresh}>
+              Gagal menyinkronkan favorit. Coba lagi
+            </button>
+          )}
+        </div>
         {/* Product Cards Grid or Simple Elegant Empty State */}
         {isLoading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -927,9 +1031,7 @@ export default function Shop() {
           </div>
         ) : hasError ? (
           <div className="max-w-md mx-auto py-12 px-6 bg-white rounded-3xl border border-stone-200/80 shadow-xs text-center my-6">
-            <h3 className="text-lg font-bold text-stone-900 mb-2">
-              Gagal Memuat Katalog Produk
-            </h3>
+            <h3 className="text-lg font-bold text-stone-900 mb-2">Gagal Memuat Katalog Produk</h3>
             <p className="text-xs text-stone-500 mb-6">
               Terjadi kendala saat menyinkronkan data katalog dari server pabrik.
             </p>
@@ -942,6 +1044,13 @@ export default function Shop() {
               <span>Coba Muat Ulang</span>
             </button>
           </div>
+        ) : savedOnly && !shown.length ? (
+          <p className="py-12 text-center">
+            Tidak ada favorit yang sesuai.{" "}
+            <button className="font-bold text-red-700" onClick={() => setSavedOnly(false)}>
+              Lihat katalog
+            </button>
+          </p>
         ) : products.length === 0 ? (
           /* Simple, Elegant, Non-Overinformative Showcase */
           <div className="max-w-xl mx-auto py-12 px-6 sm:px-8 bg-white rounded-xl border border-stone-200/80 shadow-xs text-center my-6">
@@ -958,7 +1067,8 @@ export default function Shop() {
             </h2>
 
             <p className="text-xs sm:text-sm text-stone-500 mt-2.5 max-w-md mx-auto leading-relaxed">
-              Saat ini seluruh pemesanan material beton presisi dan fabrikasi baja dilayani secara custom sesuai spesifikasi teknis dan kebutuhan proyek Anda.
+              Saat ini seluruh pemesanan material beton presisi dan fabrikasi baja dilayani secara
+              custom sesuai spesifikasi teknis dan kebutuhan proyek Anda.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
@@ -992,16 +1102,30 @@ export default function Shop() {
         ) : (
           <div
             ref={productsGridRef}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6"
+            key={mode}
+            data-lenis-prevent={mode === "feed" ? true : undefined}
+            className={
+              mode === "grid"
+                ? "grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-5"
+                : mode === "list"
+                  ? "grid gap-3"
+                  : "mx-auto max-w-lg h-[75svh] min-h-80 snap-y snap-mandatory overflow-y-auto"
+            }
           >
-            {products.map((product) => (
-              <div key={product.id} data-gsap-card className="h-full">
+            {shown.map((product) => (
+              <div
+                key={product.id}
+                data-gsap-card={mode === "feed" ? undefined : true}
+                className={mode === "feed" ? "snap-start snap-always h-full pb-3" : "h-full"}
+              >
                 <ProductCard
+                  mode={mode}
+                  saved={wishlist.ids.includes(product.id)}
+                  pending={wishlist.pending}
+                  toggle={() => wishlist.toggle(product.id)}
                   product={product}
-                  isAuthenticated={!!customer}
                   onAddToCart={handleAddToCart}
                   onViewDetail={handleViewDetail}
-                  onContactSales={(p) => handleOpenRfqModal(p)}
                 />
               </div>
             ))}
@@ -1034,9 +1158,7 @@ export default function Shop() {
                       data-gsap-card
                       className="bg-white rounded-2xl border border-stone-200/90 p-4 shadow-2xs space-y-2"
                     >
-                      <h3 className="text-sm font-black text-stone-900">
-                        {fl.name}
-                      </h3>
+                      <h3 className="text-sm font-black text-stone-900">{fl.name}</h3>
                       <div className="text-xs font-extrabold text-[#b02524]">
                         Kapasitas: {fl.capacity}
                       </div>
@@ -1053,29 +1175,24 @@ export default function Shop() {
             )}
 
             {/* Quality Guarantees */}
-            {Array.isArray(shopCms.quality_guarantees) &&
-              shopCms.quality_guarantees.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {shopCms.quality_guarantees.map((q, i) => (
-                    <div
-                      key={q.id || i}
-                      data-gsap-card
-                      className="bg-stone-900 text-white rounded-2xl p-5 space-y-2"
-                    >
-                      <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
-                        <ShieldCheck className="w-4 h-4 shrink-0" />
-                        <span>Jaminan Resmi Pabrik</span>
-                      </div>
-                      <h3 className="text-sm font-black text-white">
-                        {q.title}
-                      </h3>
-                      <p className="text-xs text-stone-300 leading-relaxed">
-                        {q.description}
-                      </p>
+            {Array.isArray(shopCms.quality_guarantees) && shopCms.quality_guarantees.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {shopCms.quality_guarantees.map((q, i) => (
+                  <div
+                    key={q.id || i}
+                    data-gsap-card
+                    className="bg-stone-900 text-white rounded-2xl p-5 space-y-2"
+                  >
+                    <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>Jaminan Resmi Pabrik</span>
                     </div>
-                  ))}
-                </div>
-              )}
+                    <h3 className="text-sm font-black text-white">{q.title}</h3>
+                    <p className="text-xs text-stone-300 leading-relaxed">{q.description}</p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* FAQs */}
             {Array.isArray(shopCms.faqs) && shopCms.faqs.length > 0 && (
@@ -1091,12 +1208,8 @@ export default function Shop() {
                       data-gsap-card
                       className="bg-white rounded-2xl border border-stone-200/90 p-5 space-y-1.5 shadow-2xs"
                     >
-                      <h3 className="text-sm font-black text-stone-900">
-                        {faq.question}
-                      </h3>
-                      <p className="text-xs text-stone-600 leading-relaxed">
-                        {faq.answer}
-                      </p>
+                      <h3 className="text-sm font-black text-stone-900">{faq.question}</h3>
+                      <p className="text-xs text-stone-600 leading-relaxed">{faq.answer}</p>
                     </div>
                   ))}
                 </div>
@@ -1119,7 +1232,8 @@ export default function Shop() {
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] text-stone-300 font-medium truncate">
-                  <span className="font-mono tabular-nums font-bold">{totalItems}</span> barang di keranjang
+                  <span className="font-mono tabular-nums font-bold">{totalItems}</span> barang di
+                  keranjang
                 </div>
                 <div className="text-sm font-black font-mono tabular-nums text-white tracking-tight">
                   {formatIDR(subtotal)}
@@ -1181,7 +1295,20 @@ export default function Shop() {
           setSelectedProduct(null);
           handleOpenRfqModal(p);
         }}
-      />
+      >
+        {selectedProduct && (
+          <ProductReviews
+            key={selectedProduct.id + "-" + customer?.id}
+            id={selectedProduct.id}
+            signedIn={!!customer}
+            login={() => {
+              setSelectedProduct(null);
+              setIsAuthModalOpen(true);
+            }}
+            refresh={() => void fetchProductsRef.current?.({ forceRefresh: true })}
+          />
+        )}
+      </ProductDetailModal>
 
       {/* Checkout Modal */}
       <CheckoutModal

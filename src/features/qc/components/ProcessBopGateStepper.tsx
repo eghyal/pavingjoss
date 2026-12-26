@@ -39,7 +39,7 @@ export const ProcessBopGateStepper = memo(function ProcessBopGateStepper({
       <div className="px-5 py-3.5 border-b border-stone-200/80 bg-stone-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <Layers className="w-4 h-4 text-emerald-700 shrink-0" />
+
             <span className="font-mono tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-md bg-white text-stone-800 border border-stone-200 shadow-2xs">
               {selectedProject?.spk_number ||
                 selectedProject?.id ||

@@ -1,205 +1,147 @@
-import React, { useState, useEffect } from "react";
-import { Plus, Check, Eye, Package } from "lucide-react";
-import { ShopProduct } from "@/types/shop";
+import { useRef, useState } from "react";
+import { Heart, Plus, Package } from "lucide-react";
+import type { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/utils/format";
 
-interface ProductCardProps {
+export type CatalogMode = "grid" | "list" | "feed";
+interface Props {
   product: ShopProduct;
+  mode: CatalogMode;
+  saved: boolean;
+  pending: boolean;
+  toggle: () => void;
   onAddToCart: (product: ShopProduct, qty: number) => void;
   onViewDetail: (product: ShopProduct) => void;
-  onContactSales?: (product: ShopProduct) => void;
-  isAuthenticated?: boolean;
 }
-
 export function ProductCard({
-  product,
+  product: p,
+  mode,
+  saved,
+  pending,
+  toggle,
   onAddToCart,
   onViewDetail,
-  onContactSales,
-}: ProductCardProps) {
-  const [isAdded, setIsAdded] = useState(false);
-  const [imgError, setImgError] = useState(false);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [product.id, product.image_url]);
-
-  const hasDiscount = product.promo_price > 0 && product.promo_price < product.unit_price;
-  const displayPrice = hasDiscount ? product.promo_price : product.unit_price;
-  const isB2B =
-    product.availability_type === "MAKE_TO_ORDER" ||
-    (product.availability_type === "AUTO" && displayPrice <= 0);
-
-  const discountPct = hasDiscount
-    ? Math.round(((product.unit_price - product.promo_price) / product.unit_price) * 100)
-    : 0;
-
-  const handleQuickAdd = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isB2B) {
-      if (onContactSales) {
-        onContactSales(product);
-      } else {
-        onViewDetail(product);
-      }
-      return;
-    }
-    onAddToCart(product, product.moq || 1);
-    setIsAdded(true);
-    setTimeout(() => setIsAdded(false), 1400);
+}: Props) {
+  const start = useRef<[number, number] | null>(null);
+  const [broken, setBroken] = useState("");
+  const price = p.promo_price > 0 && p.promo_price < p.unit_price ? p.promo_price : p.unit_price;
+  const quote =
+    p.availability_type === "MAKE_TO_ORDER" || (p.availability_type === "AUTO" && price <= 0);
+  const qty = Math.max(1, p.moq || 1);
+  const available = quote || p.available_qty >= qty;
+  const feed = mode === "feed",
+    list = mode === "list";
+  const add = () => {
+    if (available) onAddToCart(p, qty);
   };
-
-  const hasValidCover = Boolean(product.image_url && product.image_url.trim() !== "") && !imgError;
-
   return (
-    <div
-      onClick={() => onViewDetail(product)}
-      className="cv-auto group h-full bg-white rounded-xl border border-stone-200 hover:border-stone-400 hover:shadow-[0_14px_30px_-14px_rgba(28,25,23,0.12)] transition-all duration-200 flex flex-col overflow-hidden cursor-pointer relative"
+    <article
+      className={
+        "group relative flex rounded-2xl border border-stone-200 bg-white overflow-hidden transition-shadow hover:shadow-md " +
+        (list ? "items-center" : "flex-col h-full") +
+        " " +
+        (feed ? "snap-start snap-always touch-pan-y" : "")
+      }
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        start.current = feed && e.touches.length === 1 ? [t.clientX, t.clientY] : null;
+      }}
+      onTouchCancel={() => (start.current = null)}
+      onTouchEnd={(e) => {
+        if (!start.current) return;
+        const [x, y] = start.current;
+        start.current = null;
+        const t = e.changedTouches[0],
+          dx = t.clientX - x;
+        if (Math.abs(dx) < 64 || Math.abs(dx) < 1.6 * Math.abs(t.clientY - y)) return;
+        if (dx > 0) add();
+        else if (!pending && !saved) toggle();
+      }}
     >
-      {/* Top Image Container (Unobstructed photography with max 1 crisp promo/status tag) */}
-      <div className="relative aspect-4/3 w-full bg-stone-100 overflow-hidden">
-        {hasValidCover ? (
-          <img
-            src={product.image_url}
-            alt={product.name}
-            className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-stone-100 via-stone-200/70 to-stone-100 flex flex-col items-center justify-center p-4 text-center">
-            <div className="w-11 h-11 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-stone-400 mb-2">
-              <Package className="w-5 h-5" />
-            </div>
-            <span className="text-[10px] font-mono font-bold text-stone-500 uppercase tracking-wider">
-              {product.item_code}
-            </span>
-          </div>
-        )}
-
-        {/* Single Crisp Top-Left Tag */}
-        {(hasDiscount || product.badge) && (
-          <div className="absolute top-3 left-3 z-10">
-            {hasDiscount ? (
-              <span className="inline-block px-2 py-1 rounded-md bg-[#b02524] text-white text-[10px] font-mono font-bold uppercase tracking-wider">
-                -{discountPct}%
-              </span>
-            ) : (
-              <span className="inline-block px-2 py-1 rounded-md bg-[#1c1917] text-white text-[10px] font-mono font-bold uppercase tracking-wider">
-                {product.badge}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Hover Quick View Indicator */}
-        <div className="absolute inset-0 bg-[#1c1917]/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-          <span className="px-3.5 py-2 rounded-full bg-stone-900/90 text-white text-xs font-semibold shadow-sm border border-white/30 flex items-center gap-1.5 translate-y-1.5 group-hover:translate-y-0 transition-transform">
-            <Eye className="w-3.5 h-3.5 text-stone-700" />
-            <span>View Specifications</span>
-          </span>
-        </div>
-      </div>
-
-      {/* Card Body */}
-      <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
-        <div>
-          <div className="text-[11px] font-mono font-semibold text-stone-400 uppercase tracking-[0.12em] mb-1.5 truncate">
-            {product.category}
-            <span className="mx-1.5 text-stone-300">·</span>
-            {product.item_code}
-          </div>
-          <h3 className="text-[15px] font-bold text-stone-900 group-hover:text-[#b02524] transition-colors line-clamp-2 min-h-[2.6rem] leading-snug">
-            {product.name}
-          </h3>
-
-          {product.dimension && (
-            <p className="text-xs text-stone-500 mt-1.5 line-clamp-1">
-              Dimensi: <span className="font-medium text-stone-700">{product.dimension}</span>
-            </p>
+      <button
+        onClick={() => onViewDetail(p)}
+        className={
+          "flex min-h-0 min-w-0 text-left " + (list ? "items-center flex-1" : "flex-col flex-1")
+        }
+      >
+        <span
+          className={
+            "grid place-items-center overflow-hidden bg-stone-100 " +
+            (list
+              ? "size-24 sm:size-32 shrink-0"
+              : feed
+                ? "min-h-0 w-full flex-1"
+                : "w-full aspect-[4/3]")
+          }
+        >
+          {p.image_url && broken !== p.image_url ? (
+            <img
+              alt=""
+              loading="lazy"
+              src={p.image_url}
+              onError={() => setBroken(p.image_url)}
+              className={
+                "w-full h-full min-h-0 motion-safe:transition-transform duration-500 group-hover:scale-105 " +
+                (feed ? "object-contain" : "object-cover")
+              }
+            />
+          ) : (
+            <Package className="text-stone-400" />
           )}
-        </div>
-
-        {/* Price & Action Section */}
-        <div className="pt-3 border-t border-stone-100 mt-auto">
-          <div className="flex items-baseline justify-between gap-2 mb-3">
-            <div className="min-w-0">
-              {isB2B ? (
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                    Custom Order
-                  </span>
-                  <span className="text-[11px] font-medium text-stone-500">
-                    /{product.uom}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-baseline gap-1">
-                  <span className="text-base sm:text-lg font-extrabold text-stone-900 font-mono tabular-nums tracking-tight">
-                    {formatIDR(displayPrice)}
-                  </span>
-                  <span className="text-[11px] font-medium text-stone-500">
-                    /{product.uom}
-                  </span>
-                </div>
-              )}
-              {hasDiscount && !isB2B && (
-                <div className="text-[11px] text-stone-400 line-through font-mono tabular-nums mt-0.5">
-                  {formatIDR(product.unit_price)}
-                </div>
-              )}
-            </div>
-
-            {/* Unboxed Stock / Mode indicator */}
-            <div className="text-right shrink-0">
-              {isB2B ? (
-                <span className="text-[11px] font-semibold text-amber-800">
-                  Made to Order
-                </span>
-              ) : product.available_qty > 0 ? (
-                <span className="text-[11px] font-semibold text-emerald-700">
-                  In Stock
-                </span>
-              ) : (
-                <span className="text-[11px] font-semibold text-amber-700">
-                  In Production
-                </span>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleQuickAdd}
-            className={`public-focus-ring w-full min-h-[44px] px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation ${
-              isAdded
-                ? "bg-emerald-600 text-white"
-                : isB2B
-                ? "bg-amber-800 hover:bg-amber-900 text-white active:scale-[0.98]"
-                : "bg-[#b02524] hover:bg-[#8e1d1c] text-white active:scale-[0.98]"
-            }`}
+        </span>
+        <span className={"block p-3 sm:p-5 w-full min-w-0 " + (feed ? "text-center" : "")}>
+          <strong
+            className={
+              "block line-clamp-2 wrap-anywhere " + (feed ? "text-xl" : "text-sm sm:text-base")
+            }
           >
-            {isAdded ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Added to Cart</span>
-              </>
-            ) : isB2B ? (
-              <>
-                <Plus className="w-3.5 h-3.5" />
-                <span>Request Quote</span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add to Cart</span>
-              </>
-            )}
-          </button>
-        </div>
+            {p.name}
+          </strong>
+          <span className="block text-red-700 font-semibold text-xs sm:text-sm mt-1">
+            {quote ? "Minta penawaran" : formatIDR(price) + " / " + p.uom}
+          </span>
+          {mode !== "grid" && (
+            <span className="text-xs text-stone-600">
+              {p.rating ? "★ " + p.rating.toFixed(1) + " (" + p.review_count + ")" : "Belum diulas"}
+            </span>
+          )}
+        </span>
+      </button>
+      <div
+        className={
+          "flex items-center gap-1 px-2 pb-2 sm:px-4 " +
+          (list ? "flex-col sm:flex-row pt-2" : feed ? "justify-center" : "justify-between")
+        }
+      >
+        <button
+          disabled={pending}
+          aria-label={"Favorit " + p.name}
+          aria-pressed={saved}
+          onClick={toggle}
+          className="size-10 grid place-items-center rounded-full hover:bg-rose-50 aria-pressed:text-red-700"
+        >
+          <Heart size={19} fill={saved ? "currentColor" : "none"} />
+        </button>
+        {feed && (
+          <span className="text-xs text-stone-600">
+            ← Favorit · {quote ? "Penawaran" : "Keranjang"} →
+          </span>
+        )}
+        <button
+          aria-label={
+            (quote
+              ? "Minta penawaran "
+              : available
+                ? "Tambah ke keranjang "
+                : "Stok tidak tersedia ") + p.name
+          }
+          disabled={!available}
+          onClick={add}
+          className="grid place-items-center size-10 bg-red-700 text-white rounded-full hover:bg-red-800 disabled:bg-stone-300"
+        >
+          <Plus size={19} />
+        </button>
       </div>
-    </div>
+    </article>
   );
 }

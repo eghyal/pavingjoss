@@ -332,6 +332,61 @@ function buildPublicShowcaseData() {
 }
 
 export function registerPublicStorefrontRoutes(shopRouter: Router) {
+  const visibleProduct = `i.deleted_at IS NULL
+          AND ((i.type IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS')) OR (i.item_code LIKE 'FG - %' OR i.item_code LIKE 'FG-%'))
+          AND (i.type != 'MACHINE' OR i.type IS NULL) AND (i.item_code NOT LIKE 'MC - %' AND i.item_code NOT LIKE 'MC-%')
+          AND COALESCE(i.is_published_shop, 1) = 1`;
+  const published = (id: string) => db.prepare(`SELECT 1 FROM items i WHERE i.id = ? AND ${visibleProduct}`).get(id);
+  const syncWishlist = db.transaction((customerId: string, add: string[], remove: string[]) => {
+    const save = db.prepare("INSERT OR IGNORE INTO shop_wishlist(customer_id,item_id) VALUES (?,?)");
+    const drop = db.prepare("DELETE FROM shop_wishlist WHERE customer_id=? AND item_id=?");
+    for (const id of add) if (published(id)) save.run(customerId, id);
+    for (const id of remove) drop.run(customerId, id);
+    return (db.prepare(`SELECT w.item_id FROM shop_wishlist w JOIN items i ON w.item_id=i.id
+      WHERE w.customer_id=? AND ${visibleProduct} ORDER BY w.item_id`).all(customerId) as {item_id:string}[]).map(row=>row.item_id);
+  });
+  shopRouter.post("/api/shop/wishlist", (req,res) => {
+    res.set("Cache-Control","private, no-store");
+    const {customerId} = checkoutOwner(req);
+    if (!customerId) return res.status(401).json({error:"Silakan masuk kembali."});
+    const {add=[],remove=[]} = req.body ?? {};
+    if (![add,remove].every(list=>Array.isArray(list) && list.length<=500 &&
+      list.every(id=>typeof id==="string" && id.length>0 && id.length<=128))) {
+      return res.status(400).json({error:"Daftar produk tidak valid."});
+    }
+    res.json({success:true, ids:syncWishlist(customerId,add,remove)});
+  });
+
+  shopRouter.get("/api/shop/products/:id/reviews", (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const { id } = req.params;
+    if (!published(id)) return res.status(404).json({ error: "Produk tidak tersedia." });
+    const owner = checkoutOwner(req);
+    const offset = Math.max(0, Math.min(1000000, Number.parseInt(String(req.query.offset), 10) || 0));
+    const rows = db.prepare(`SELECT rating, comment, updated_at FROM shop_product_reviews
+      WHERE item_id=? ORDER BY updated_at DESC, id DESC LIMIT 20 OFFSET ?`).all(id, offset);
+    const summary = db.prepare("SELECT AVG(rating) AS rating, COUNT(*) AS review_count FROM shop_product_reviews WHERE item_id=?").get(id);
+    const mine = owner.customerId ? db.prepare("SELECT rating, comment FROM shop_product_reviews WHERE item_id=? AND customer_id=?").get(id, owner.customerId) : null;
+    res.json({ success: true, data: rows, summary, mine: mine ?? null });
+  });
+
+  shopRouter.post("/api/shop/products/:id/reviews", (req, res) => {
+    const owner = checkoutOwner(req);
+    if (!owner.customerId) return res.status(401).json({ error: "Masuk untuk memberikan ulasan." });
+    const { id } = req.params;
+    if (!published(id)) return res.status(404).json({ error: "Produk tidak tersedia." });
+    const rating = req.body?.rating;
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : "";
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !comment || comment.length > 500 || comment.includes("\0")) {
+      return res.status(400).json({ error: "Pilih 1–5 bintang dan tulis komentar maksimal 500 karakter." });
+    }
+    db.prepare(`INSERT INTO shop_product_reviews (id, item_id, customer_id, rating, comment)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(item_id, customer_id) DO UPDATE SET
+      rating=excluded.rating, comment=excluded.comment, updated_at=CURRENT_TIMESTAMP`)
+      .run(crypto.randomUUID(), id, owner.customerId, rating, comment);
+    res.json({ success: true });
+  });
+
   shopRouter.get("/api/shop/products", (req, res) => {
     try {
       res.setHeader(
@@ -349,6 +404,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       let sql = `
         SELECT 
           i.id,
+          (SELECT AVG(rating) FROM shop_product_reviews r WHERE r.item_id=i.id) AS rating,
+          (SELECT COUNT(*) FROM shop_product_reviews r WHERE r.item_id=i.id) AS review_count,
           i.item_code,
           i.name,
           i.dimension,
@@ -371,10 +428,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           COALESCE(inv.physical_qty, 0) as physical_qty
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
-        WHERE i.deleted_at IS NULL
-          AND ((i.type IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS')) OR (i.item_code LIKE 'FG - %' OR i.item_code LIKE 'FG-%'))
-          AND (i.type != 'MACHINE' OR i.type IS NULL) AND (i.item_code NOT LIKE 'MC - %' AND i.item_code NOT LIKE 'MC-%')
-          AND COALESCE(i.is_published_shop, 1) = 1
+        WHERE ${visibleProduct}
       `;
 
       const params: any[] = [];
@@ -495,6 +549,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       const item = db.prepare(`
         SELECT 
           i.id,
+          (SELECT AVG(rating) FROM shop_product_reviews r WHERE r.item_id=i.id) AS rating,
+          (SELECT COUNT(*) FROM shop_product_reviews r WHERE r.item_id=i.id) AS review_count,
           i.item_code,
           i.name,
           i.dimension,
@@ -517,7 +573,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           COALESCE(inv.physical_qty, 0) as physical_qty
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
-        WHERE i.id = ? AND i.deleted_at IS NULL
+        WHERE i.id = ? AND ${visibleProduct}
       `).get(id) as any;
 
       if (!item) {

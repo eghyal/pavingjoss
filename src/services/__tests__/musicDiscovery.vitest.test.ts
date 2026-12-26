@@ -33,3 +33,15 @@ it("stops autoplay gracefully when discovery is offline", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
   expect(await resolveNextAutoplayTrack(null, new Set())).toBeNull();
 });
+
+it("prefers a different artist in the same genre and never recycles excluded items", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
+  vi.stubEnv("MUSIC_CATALOG_JSON", JSON.stringify(["A","B"].map(artist => ({
+    title: "Night", artist, genre: "Dreamwave", url: "https://example.org/"+artist+".mp3",
+  }))));
+  try {
+    const tracks = await searchOnlineMusicTracks("Dreamwave");
+    expect((await resolveNextAutoplayTrack({artist:"A",genre:"Dreamwave"},new Set()))?.track.artist).toBe("B");
+    expect(await resolveNextAutoplayTrack(tracks[0],new Set([tracks[1].externalId]))).toBeNull();
+  } finally { vi.unstubAllEnvs(); }
+});

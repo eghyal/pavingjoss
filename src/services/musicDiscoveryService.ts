@@ -131,6 +131,62 @@ async function audius(query: string | null, limit: number): Promise<DiscoveredMu
   }
 }
 
+// Optional operator-curated tracks remain available during provider outages.
+function catalog(query: string, limit: number): DiscoveredMusicTrack[] {
+  const raw = process.env.MUSIC_CATALOG_JSON;
+  if (!raw) return [];
+  try {
+    const entries = JSON.parse(raw);
+    if (!Array.isArray(entries)) return [];
+    const terms = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((term) => term && term !== "&");
+    return entries
+      .filter(
+        (item) =>
+          item &&
+          isAudioUrl(item.url) &&
+          typeof item.title === "string" &&
+          item.title.trim() &&
+          typeof item.artist === "string",
+      )
+      .map((item) => ({
+        externalId: crypto.createHash("sha1").update(item.url).digest("hex").slice(0, 16),
+        trackSource: "DIRECT_AUDIO" as const,
+        title: item.title.trim(),
+        artist: item.artist.trim(),
+        album: null,
+        genre: inferGenreLabel(
+          item.title,
+          item.artist,
+          null,
+          typeof item.genre === "string" ? item.genre : null,
+        ),
+        streamUrl: item.url,
+        artworkUrl: isAudioUrl(item.artworkUrl) ? item.artworkUrl : null,
+        durationSec:
+          Number.isSafeInteger(item.durationSec) && item.durationSec > 0 ? item.durationSec : 0,
+      }))
+      .filter((t) =>
+        terms.every((term) => [t.title, t.artist, t.genre].join(" ").toLowerCase().includes(term)),
+      )
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+function uniqueTracks(tracks: DiscoveredMusicTrack[]) {
+  const seen = new Set<string>();
+  return tracks.filter((t) => {
+    const key = [t.artist, t.title].join("|").trim().toLowerCase();
+    if (seen.has(key) || !isAudioTrack(t)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function searchOnlineMusicTracks(
   query: string,
   options?: { mode?: "preview" | "full"; limit?: number },
@@ -173,7 +229,11 @@ export async function searchOnlineMusicTracks(
     return cached.tracks;
   }
 
-  const tracks = await audius(cleanQuery, limit);
+  const local = catalog(cleanQuery, limit);
+  const tracks = uniqueTracks([
+    ...local,
+    ...(local.length >= limit ? [] : await audius(cleanQuery, limit)),
+  ]).slice(0, limit);
   if (tracks.length) {
     if (searchCache.size >= 128) searchCache.delete(searchCache.keys().next().value!);
     searchCache.set(cacheKey, { ts: Date.now(), tracks });
@@ -189,7 +249,10 @@ export async function getTrendingTracks(region: "ID" | "GLOBAL" | "MIX" = "MIX")
     const tracks = await audius(null, 24);
     if (tracks.length) trendingCache = { ts: Date.now(), tracks };
   }
-  return trendingCache?.tracks ?? [];
+  return uniqueTracks([
+    ...(region === "MIX" ? catalog("", 24) : []),
+    ...(trendingCache?.tracks ?? []),
+  ]);
 }
 
 function pickCandidateFromPool(
@@ -226,16 +289,23 @@ export async function resolveNextAutoplayTrack(
       )
     : null;
 
+  const excluded = new Set(excludeExternalIds);
+  if (currentTrack?.externalId) excluded.add(currentTrack.externalId);
+  const artist = currentTrack?.artist?.trim().toLowerCase();
+  const title = currentTrack?.title?.trim().toLowerCase();
+  const eligible = (t: DiscoveredMusicTrack) =>
+    !excluded.has(t.externalId) &&
+    !(artist === t.artist.trim().toLowerCase() && title === t.title.trim().toLowerCase());
   if (detectedGenre && detectedGenre !== "Web Stream") {
+    const similar = (await searchOnlineMusicTracks(detectedGenre)).filter(eligible);
+    const matches = similar.filter((t) => t.genre?.toLowerCase() === detectedGenre.toLowerCase());
+    const freshArtists = matches.filter((t) => t.artist.toLowerCase() !== artist);
     const track = pickCandidateFromPool(
-      await searchOnlineMusicTracks(detectedGenre),
-      excludeExternalIds,
+      freshArtists.length ? freshArtists : matches.length ? matches : similar,
+      excluded,
     );
     if (track) return { track, reason: "AUTOPLAY_GENRE", addedByLabel: "Autoplay · Similar music" };
   }
-  const trending = await getTrendingTracks();
-  const track =
-    pickCandidateFromPool(trending, excludeExternalIds) ??
-    trending.find((item) => item.externalId !== currentTrack?.externalId);
+  const track = pickCandidateFromPool((await getTrendingTracks()).filter(eligible), excluded);
   return track ? { track, reason: "AUTOPLAY_TRENDING", addedByLabel: "Autoplay · Trending" } : null;
 }

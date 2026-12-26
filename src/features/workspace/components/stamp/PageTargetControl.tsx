@@ -121,7 +121,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
         <div className="flex items-center gap-1.5">
           <Layers className="w-3.5 h-3.5 text-stone-500" />
           <span className="text-[10px] font-bold uppercase tracking-wider text-stone-700">
-            Target Halaman (Checklist)
+            Target pages
           </span>
         </div>
         <span
@@ -132,7 +132,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               : "bg-white text-stone-700 border-stone-200",
           )}
         >
-          {selectedPages.length}/{maxPage} halaman
+          {selectedPages.length}/{maxPage} pages
         </span>
       </div>
 
@@ -149,7 +149,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100",
           )}
         >
-          <span>Semua Halaman</span>
+          <span>All pages</span>
           {isAllSelected && <Check className="w-3 h-3 text-white" />}
         </button>
 
@@ -164,7 +164,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100",
           )}
         >
-          <span>Halaman Ini (#{safeCurrent})</span>
+          <span>Current (#{safeCurrent})</span>
           {isCurrentOnly && <Check className="w-3 h-3 text-white" />}
         </button>
 
@@ -179,7 +179,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100",
           )}
         >
-          <span>Ganjil (1, 3, 5...)</span>
+          <span>Odd (1, 3, 5...)</span>
           {isOddSelected && <Check className="w-3 h-3 text-white" />}
         </button>
 
@@ -194,7 +194,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100",
           )}
         >
-          <span>Genap (2, 4, 6...)</span>
+          <span>Even (2, 4, 6...)</span>
           {isEvenSelected && <Check className="w-3 h-3 text-white" />}
         </button>
       </div>
@@ -207,7 +207,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
           className="text-[10px] font-bold text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer"
         >
           {showRangeInput ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-          <span>Rentang Halaman Kustom (e.g. 2-5, 8)</span>
+          <span>Custom range</span>
         </button>
 
         {showRangeInput && (
@@ -217,7 +217,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
               disabled={disabled}
               value={rangeInput}
               onChange={(e) => handleApplyRangeSpec(e.target.value)}
-              placeholder="Contoh: 1, 3-5, 8"
+              placeholder="Example: 1, 3-5, 8"
               className={cn(
                 "w-full px-2.5 py-1 text-xs font-mono border rounded-lg focus:outline-none bg-white",
                 rangeValidation.valid || !rangeInput.trim()
@@ -244,10 +244,10 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
             className="text-[10px] font-bold text-stone-600 hover:text-stone-900 flex items-center gap-1 cursor-pointer"
           >
             {showPageGrid ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            <span>Pilihan Halaman Individual</span>
+            <span>Individual pages</span>
           </button>
           <span className="text-[10px] text-stone-400 font-mono">
-            {selectedPages.length} terpilih
+            {selectedPages.length} selected
           </span>
         </div>
 
@@ -270,7 +270,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
                           : "bg-white text-stone-600 border-stone-200 hover:border-stone-400 hover:bg-stone-50",
                         pg === safeCurrent && !isChecked && "border-amber-400 bg-amber-50/30",
                       )}
-                      title={`Halaman ${pg}${pg === safeCurrent ? " (Halaman Aktif)" : ""}`}
+                      title={`Page ${pg}${pg === safeCurrent ? " (Current page)" : ""}`}
                     >
                       {pg}
                     </button>
@@ -281,7 +281,7 @@ export const PageTargetControl: React.FC<PageTargetControlProps> = ({
 
             {selectedPages.length <= 1 && (
               <p className="text-[9.5px] text-stone-500 italic">
-                * Minimal 1 halaman harus selalu dipilih.
+                * Select at least one page.
               </p>
             )}
           </div>

@@ -49,7 +49,7 @@ export const IssuedGrnLedgerPane = memo(function IssuedGrnLedgerPane({
       <div className="p-4 border-b border-stone-200/80 bg-stone-50/70 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <FileCheck2 className="w-4 h-4 text-emerald-700" />
+
             <h2 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
               Issued GRN &amp; Inspection Disposition Ledger
             </h2>

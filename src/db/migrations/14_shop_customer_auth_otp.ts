@@ -43,6 +43,18 @@ export function runShopCustomerAuthOtpMigrations(db: any) {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS shop_wishlist (customer_id TEXT NOT NULL, item_id TEXT NOT NULL, PRIMARY KEY(customer_id,item_id));
+    CREATE TABLE IF NOT EXISTS shop_product_reviews (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      customer_id TEXT NOT NULL REFERENCES shop_customers(id) ON DELETE CASCADE,
+      rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+      comment TEXT NOT NULL CHECK(length(trim(comment)) BETWEEN 1 AND 500),
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(item_id, customer_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_reviews_recent ON shop_product_reviews(item_id, updated_at DESC, id DESC);
+
     CREATE TABLE IF NOT EXISTS shop_customer_sessions (
       id TEXT PRIMARY KEY,
       shop_customer_id TEXT NOT NULL,

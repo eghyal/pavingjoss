@@ -7,7 +7,7 @@ import { cn } from "@/utils/format";
 import { formatTrackTime, type MusicTrack } from "@/features/workspace/components/music/musicTypes";
 import { TrackThumbnail } from "./MusicSharedUI";
 
-const TRENDING_PRESET_LABEL = "Trending on Audius";
+const TRENDING_PRESET_LABEL = "Trending & curated";
 const PRESET_QUERIES = [
   TRENDING_PRESET_LABEL,
   "Lofi Hip Hop",
@@ -438,7 +438,7 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
           <div className="h-full px-4 flex items-center justify-center text-center text-[11px] text-stone-500 dark:text-stone-400">
             {hasSearched
               ? "No tracks matched. Try another query or paste a direct link."
-              : "Search Audius or paste a direct HTTPS audio link."}
+              : "Search Audius and curated tracks, or paste a direct HTTPS audio link."}
           </div>
         ) : (
           searchResults.map((item) => {

@@ -1,3 +1,5 @@
+import { Factory } from "lucide-react";
+import { PageHeader } from "@/shared/components/PageHeader";
 import React, { useMemo } from "react";
 import { WipMovementTable } from "@/features/production/components/wip/MovementTable";
 import { FgrPreviewModal } from "@/features/production/components/FgrPreviewModal";
@@ -43,6 +45,7 @@ export function ShopFloorWorkspace() {
 
   return (
     <div className="pb-16 space-y-4">
+      <PageHeader title="Shop Floor" subtitle="Production workspace" icon={<Factory className="size-5"/>}/>
       <ShopFloorCommandBar
         workspaceMode={ws.workspaceMode}
         activeSurface={ws.activeSurface}
@@ -171,23 +174,11 @@ export function ShopFloorWorkspace() {
           {/* SURFACE 4: FLOOR REQUESTS */}
           {ws.activeSurface === "FLOOR_REQUESTS" && (
             <FloorRequestTab
-              frType={ws.frType}
-              onFrTypeChange={ws.setFrType}
-              frCategory={ws.frCategory}
-              onFrCategoryChange={ws.setFrCategory}
+              supervisor={ws.workspaceMode === "SUPERVISOR"}
               frTitle={ws.frTitle}
               onFrTitleChange={ws.setFrTitle}
               frQty={ws.frQty}
               onFrQtyChange={ws.setFrQty}
-              frUnit={ws.frUnit}
-              onFrUnitChange={ws.setFrUnit}
-              frMachineId={ws.frMachineId}
-              onFrMachineIdChange={ws.setFrMachineId}
-              frDesc={ws.frDesc}
-              onFrDescChange={ws.setFrDesc}
-              frPhotoUrl={ws.frPhotoUrl}
-              onFrPhotoUrlChange={ws.setFrPhotoUrl}
-              machineOptions={ws.machineOptions}
               isSubmittingFr={ws.isSubmittingFr}
               onSubmitFloorRequest={ws.handleSubmitFloorRequest}
               requests={ws.requests}

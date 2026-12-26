@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from "react-router-dom";
 /**
  * Forum/Chat System - Upgraded with Unread Profile Badges, Inline Image Preview & Lightbox,
  * Multi-Recipient Forwarding ("Forward from XXX"), Interactive ERP Share & Direct Manager Authorization,
@@ -424,9 +425,20 @@ export default function Forum({
     };
   }, [fetchThreads, fetchUnreadStats, fetchMessages, selectedThread?.id]);
 
+  const location = useLocation();
+  const navigate = useNavigate();
+  const handoff = location.state?.floorDraft;
+  useEffect(() => {
+    if (!handoff || handoff.owner !== user?.username) return;
+    const target = threads.find(thread => thread.id === handoff.id && !thread.is_group);
+    if (!target) return;
+    if (selectedThread?.id !== target.id) { setSelectedThread(target); return; }
+    navigate(location.pathname + location.search, {replace:true,state:null});
+  }, [handoff, threads, selectedThread?.id, user?.username, location.pathname, location.search, navigate]);
+
   useEffect(() => {
     setMessages([]);
-    setNewMessage("");
+    setNewMessage(handoff && handoff.id === selectedThread?.id && handoff.owner === user?.username ? handoff.draft : "");
     setAttachingFile(null);
     setReplyingTo(null);
     setAttachedErpDoc(null);

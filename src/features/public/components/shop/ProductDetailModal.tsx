@@ -5,6 +5,7 @@ import { formatIDR } from "@/utils/format";
 import { Modal } from "@/shared/ui/Modal";
 
 interface ProductDetailModalProps {
+  children?:React.ReactNode;
   product: ShopProduct | null;
   onClose: () => void;
   onAddToCart: (product: ShopProduct, qty: number) => void;
@@ -13,6 +14,7 @@ interface ProductDetailModalProps {
 }
 
 export function ProductDetailModal({
+  children,
   product,
   onClose,
   onAddToCart,
@@ -357,6 +359,7 @@ export function ProductDetailModal({
             </div>
 
             {/* Stepper & Action Controls */}
+            {children}
             <div className="mt-6 pt-4 border-t border-stone-200/80">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="w-52 flex items-center justify-between border border-stone-300 rounded-xl overflow-hidden bg-stone-50 focus-within:ring-2 focus-within:ring-[#b02524]/20 focus-within:border-[#b02524] transition-all">

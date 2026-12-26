@@ -1402,15 +1402,15 @@ export default function StampItPage() {
             </div>
           )}
 
-          <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
             {/* Slim Left Rail: STRICTLY ONLY 2 MENUS — "Stamp" and "Layer" */}
-            <aside className="w-[272px] shrink-0 bg-white border-r border-stone-200 flex flex-col overflow-hidden">
+            <aside className="w-full max-h-[38%] md:max-h-none md:w-[clamp(16rem,23vw,20rem)] shrink-0 bg-white border-b md:border-b-0 md:border-r border-stone-200 flex flex-col overflow-hidden">
               <div className="p-2 border-b border-stone-100 grid grid-cols-2 gap-1 bg-stone-50/70 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setRailTab("STAMP")}
+                  aria-pressed={railTab === "STAMP"} onClick={() => setRailTab("STAMP")}
                   className={cn(
-                    "py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+                    "min-h-10 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
                     railTab === "STAMP"
                       ? "bg-white text-stone-900 border border-stone-200 shadow-2xs"
                       : "text-stone-500 hover:text-stone-900",
@@ -1421,20 +1421,20 @@ export default function StampItPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setRailTab("LAYER")}
+                  aria-pressed={railTab === "LAYER"} onClick={() => setRailTab("LAYER")}
                   className={cn(
-                    "py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+                    "min-h-10 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
                     railTab === "LAYER"
                       ? "bg-white text-stone-900 border border-stone-200 shadow-2xs"
                       : "text-stone-500 hover:text-stone-900",
                   )}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span className="tabular-nums">Layer ({placements.length})</span>
+                  <span className="tabular-nums">Layers ({placements.length})</span>
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+              <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] p-4 space-y-5">
                 {railTab === "STAMP" && (
                   <>
                     <Input
@@ -1988,7 +1988,7 @@ export default function StampItPage() {
                           {doc.created_by_name || doc.created_by_username}
                         </div>
                         <div className="text-[11px] font-mono text-stone-400 tabular-nums">
-                          {new Date(doc.created_at).toLocaleDateString("id-ID")}
+                          {new Date(doc.created_at).toLocaleDateString("en-GB")}
                         </div>
                       </TableCell>
 

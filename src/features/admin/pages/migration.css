@@ -1,0 +1,35 @@
+.cloud-migration {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.cloud-migration :is(.grid, .flex) > :not(.shrink-0) {
+  min-width: 0;
+}
+.cloud-migration :is(pre, .overflow-x-auto, input, select) {
+  max-width: 100%;
+}
+.cloud-migration pre {
+  overflow-x: auto;
+}
+.cloud-migration :has(> table) {
+  overflow-x: auto;
+}
+@container (max-width: 58rem) {
+  .cloud-migration .flex.justify-between,
+  .cloud-migration .flex.items-center.gap-3 {
+    flex-wrap: wrap;
+  }
+  .cloud-migration .grid.grid-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 32rem) {
+  .cloud-migration .grid.grid-cols-2,
+  .cloud-migration .grid.grid-cols-1 {
+    grid-template-columns: 1fr;
+  }
+  .cloud-migration button:not(.whitespace-nowrap) {
+    white-space: normal;
+    height: auto;
+  }
+}
