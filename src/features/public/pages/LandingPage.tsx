@@ -1,3 +1,4 @@
+import { PavingHero } from "@/features/public/components/PavingHero";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -8,42 +9,23 @@ import {
   Star,
   Download,
   Sparkles,
-  ShieldCheck,
-  Zap,
-  Award,
   Building2,
   CheckCircle2,
   Quote,
 } from "lucide-react";
-import { PublicHeader, PublicFooter } from "@/shared/layouts/PublicLayout";
+import { PublicHeader, PublicFooter, usePublicCmsConfig, usePublicScene } from "@/shared/layouts/PublicLayout";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
 import { apiFetch } from "@/utils/api";
 import { LiveTileCollage, CatalogProductItem } from "@/features/public/components/LiveTileCollage";
-import { trackPageView, trackActivity } from "@/services/visitorAnalyticsService";
-import { gsap, useGSAP } from "@/utils/gsapSetup";
+import { trackPageView } from "@/services/visitorAnalyticsService";
 import { useSmoothScroll } from "@/shared/contexts/SmoothScrollContext";
 import {
   GsapReveal,
-  GsapStatStringCounter,
   KpiCounter,
-  ParallaxLayer,
   useStaggerBatch,
 } from "@/shared/motion/GsapMotion";
-import {
-  DEFAULT_PUBLIC_CMS,
-  extractScenePaletteFromImage,
-  harmonizeScenePalette,
-  isAnnualEventActive,
-  mergePublicCms,
-  PublicCmsConfig,
-  PublicPortfolioItem,
-} from "@/constants/cmsDefaults";
-import {
-  getLatestCmsSnapshot,
-  recordServerCmsSnapshot,
-  subscribeToCmsUpdates,
-} from "@/utils/cmsLiveSync";
+import type { PublicPortfolioItem } from "@/constants/cmsDefaults";
 import { subscribeToCatalogUpdates } from "@/utils/shopLiveSync";
 
 export default function PublicHome() {
@@ -52,25 +34,15 @@ export default function PublicHome() {
   const [availableCategories, setAvailableCategories] = useState<string[]>([]);
   const [syncedPortfolio, setSyncedPortfolio] = useState<PublicPortfolioItem[]>([]);
   const [isLoadingShowcase, setIsLoadingShowcase] = useState<boolean>(true);
-  const [cms, setCms] = useState<PublicCmsConfig>(() => {
-    const snap = getLatestCmsSnapshot<Partial<PublicCmsConfig>>("public");
-    return snap ? mergePublicCms(snap) : DEFAULT_PUBLIC_CMS;
-  });
+  const cms = usePublicCmsConfig();
+  const { sceneProps, sceneThemeActive, eventActive } = usePublicScene(cms);
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false);
 
-  const heroRef = useRef<HTMLElement | null>(null);
   const expertsGridRef = useRef<HTMLDivElement | null>(null);
   const portfolioGridRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const unsubscribeLive = subscribeToCmsUpdates<Partial<PublicCmsConfig>>(
-      "public",
-      (data) => {
-        setCms(mergePublicCms(data));
-      },
-    );
-
     const refreshShowcase = async () => {
       try {
         const showcaseRes = await apiFetch("/api/public/showcase");
@@ -101,10 +73,7 @@ export default function PublicHome() {
     const fetchPageData = async () => {
       setIsLoadingShowcase(true);
       try {
-        const [showcaseRes, cmsRes] = await Promise.all([
-          apiFetch("/api/public/showcase"),
-          apiFetch("/api/cms/public"),
-        ]);
+        const showcaseRes = await apiFetch("/api/public/showcase");
         if (showcaseRes.ok && showcaseRes.data) {
           const galleryList = Array.isArray(showcaseRes.data.gallery_items)
             ? showcaseRes.data.gallery_items
@@ -124,32 +93,7 @@ export default function PublicHome() {
           setAvailableCategories([]);
           setSyncedPortfolio([]);
         }
-        if (cmsRes.ok && cmsRes.data && typeof cmsRes.data === "object") {
-          const merged = mergePublicCms(cmsRes.data);
-          recordServerCmsSnapshot("public", merged);
-          setCms(merged);
 
-          if (merged.event_scene_auto_theme && merged.event_ornament_url) {
-            const ornamentUrl = merged.event_ornament_url;
-            window.setTimeout(() => {
-              extractScenePaletteFromImage(ornamentUrl)
-                .then((extracted) => {
-                  const enriched = {
-                    ...merged,
-                    event_primary_color: extracted.primary,
-                    event_secondary_color: extracted.secondary,
-                    event_surface_tint: extracted.surfaceTint,
-                    event_badge_text_color: extracted.badgeText,
-                  };
-                  recordServerCmsSnapshot("public", enriched);
-                  setCms(enriched);
-                })
-                .catch(() => {
-                  // ignore
-                });
-            }, 0);
-          }
-        }
       } catch {
         setProducts([]);
         setAvailableCategories([]);
@@ -163,35 +107,12 @@ export default function PublicHome() {
     trackPageView("PUBLIC", "Beranda & Profil Pabrik Paving Joss", "/");
 
     return () => {
-      unsubscribeLive();
       unsubscribeCatalog();
     };
   }, [refreshScrollTrigger]);
 
-  const statIcons = [ShieldCheck, Zap, Award];
   const cleanPhoneHref = `tel:${(cms.phone_display || "081111113993").replace(/[^0-9+]/g, "")}`;
   const cleanWaNumber = (cms.whatsapp_number || "628111113993").replace(/[^0-9]/g, "");
-  const eventActive = isAnnualEventActive(cms);
-  const sceneThemeActive = eventActive && cms.event_scene_auto_theme;
-  const harmonized = sceneThemeActive
-    ? harmonizeScenePalette({
-        primary: cms.event_primary_color || "#27272a",
-        secondary: cms.event_secondary_color || "#18181b",
-        surfaceTint: cms.event_surface_tint || "#f4f4f5",
-        badgeText: cms.event_badge_text_color || "#262626",
-      })
-    : {
-        primary: "#b02524",
-        secondary: "#8e1d1c",
-        surfaceTint: "#fff1f2",
-        badgeText: "#8e1d1c",
-      };
-
-  const activeSurfaceTint = harmonized.surfaceTint;
-  const activePrimaryColor = harmonized.primary;
-  const activeSecondaryColor = harmonized.secondary;
-  const activeBadgeText = harmonized.badgeText;
-
   const combinedPortfolio = useMemo<PublicPortfolioItem[]>(() => {
     const customPortfolio = Array.isArray(cms.portfolio_items)
       ? cms.portfolio_items.filter(
@@ -206,45 +127,6 @@ export default function PublicHome() {
     ];
   }, [cms.portfolio_items, syncedPortfolio]);
 
-  useGSAP(
-    () => {
-      const mm = gsap.matchMedia();
-      mm.add(
-        {
-          reduce: "(prefers-reduced-motion: reduce)",
-          motion: "(prefers-reduced-motion: no-preference)",
-        },
-        (context) => {
-          if (context.conditions?.reduce) {
-            gsap.set(".hero-anim-item, .hero-stat-card", { clearProps: "all" });
-            return;
-          }
-          const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-          tl.from(".hero-anim-item", {
-            autoAlpha: 0,
-            y: 22,
-            duration: 0.65,
-            stagger: 0.08,
-            clearProps: "transform,opacity,visibility",
-          }).from(
-            ".hero-stat-card",
-            {
-              autoAlpha: 0,
-              y: 16,
-              scale: 0.97,
-              duration: 0.5,
-              stagger: 0.07,
-              clearProps: "transform,opacity,visibility",
-            },
-            "-=0.35",
-          );
-        },
-      );
-      return () => mm.revert();
-    },
-    { scope: heroRef },
-  );
-
   useStaggerBatch(expertsGridRef, {
     selector: "[data-gsap-card]",
     deps: [cms.show_experts, cms.experts?.length],
@@ -256,152 +138,12 @@ export default function PublicHome() {
   });
 
   return (
-    <div className="min-h-screen bg-[#F5F5F4] font-sans text-stone-900 overflow-x-clip selection:bg-[#b02524] selection:text-white">
-      <PublicHeader cmsOverride={cms} />
+    <div {...sceneProps} data-home-event={eventActive || undefined} className="min-h-screen bg-[#F5F5F4] font-sans text-stone-900 overflow-x-clip selection:bg-[#b02524] selection:text-white">
+      <PublicHeader cmsOverride={cms} landing />
 
       <main className="relative pb-16 lg:pb-24">
-        {/* Seamless Continuous Top Atmospheric Glow from Event Banner & Glass Header into Hero Section */}
-        <ParallaxLayer
-          speed={-24}
-          ariaHidden
-          className="pointer-events-none absolute inset-x-0 -top-6 h-80 z-0 opacity-60"
-          style={{
-            background: sceneThemeActive
-              ? `radial-gradient(ellipse 95% 85% at 50% 0%, ${activeSurfaceTint}99 0%, ${activeSurfaceTint}4D 45%, rgba(245, 245, 244, 0) 100%)`
-              : "radial-gradient(ellipse 95% 85% at 50% 0%, rgba(255, 245, 245, 0.65) 0%, rgba(254, 226, 226, 0.22) 45%, rgba(245, 245, 244, 0) 100%)",
-          }}
-        />
-
-        {/* Hero Section */}
-        <section
-          ref={heroRef}
-          className="relative pt-6 pb-8 sm:pt-10 sm:pb-10 md:pt-12 md:pb-12 lg:pt-16 lg:pb-16 px-4 lg:px-8 max-w-[1400px] mx-auto z-10 overflow-hidden"
-        >
-          {/* Subtle & Faint Hero Ambient Graphic Accent (Soft luminous diffused glow, tanpa bayangan gelap) */}
-          <ParallaxLayer
-            speed={-42}
-            ariaHidden
-            className="pointer-events-none absolute top-1/2 -translate-y-1/2 right-12 md:right-20 lg:right-28 w-[340px] sm:w-[460px] h-[340px] sm:h-[460px] rounded-full -z-10 opacity-55"
-            style={{
-              background: sceneThemeActive
-                ? `radial-gradient(circle at center, ${activeSurfaceTint}CC 0%, ${activeSurfaceTint}66 42%, rgba(245, 245, 244, 0) 75%)`
-                : "radial-gradient(circle at center, rgba(255, 241, 242, 0.75) 0%, rgba(254, 226, 226, 0.28) 42%, rgba(245, 245, 244, 0) 75%)",
-            }}
-          />
-
-          <div className="max-w-4xl">
-            <div className="relative z-20">
-              <h1 className="hero-anim-item text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-stone-900 tracking-tight leading-[1.1] mb-5 sm:mb-6 relative">
-                {cms.hero_title_line1}{" "}
-                <br className="hidden md:block" />
-                <span
-                  className="text-transparent bg-clip-text relative inline-block pb-1 sm:pb-2"
-                  style={{
-                    backgroundImage: `linear-gradient(90deg, ${activePrimaryColor} 0%, ${activeSecondaryColor} 100%)`,
-                  }}
-                >
-                  {cms.hero_title_highlight}
-                  <svg
-                    className="absolute w-full h-3.5 sm:h-4 -bottom-3 sm:-bottom-4 left-0 pointer-events-none"
-                    style={{ color: `${activePrimaryColor}38` }}
-                    viewBox="0 0 100 10"
-                    preserveAspectRatio="none"
-                  >
-                    <path
-                      d="M0 5 Q 50 15 100 5"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      fill="transparent"
-                    />
-                  </svg>
-                </span>
-              </h1>
-              <p className="hero-anim-item text-base sm:text-lg md:text-xl text-stone-600 mb-7 sm:mb-10 max-w-2xl leading-relaxed font-medium">
-                {cms.hero_subtitle}
-              </p>
-              <div className="hero-anim-item flex flex-wrap items-center gap-3 sm:gap-4 mb-8 sm:mb-10">
-                <Link
-                  to="/shop"
-                  onClick={() => {
-                    trackActivity({
-                      module: "PUBLIC",
-                      activity_type: "SECTION_VIEW",
-                      title: "Klik Pesan Sekarang menuju Toko",
-                      page_url: "/shop",
-                    });
-                  }}
-                  className="px-6 sm:px-8 py-3.5 sm:py-4 bg-[#b02524] text-white font-bold rounded-2xl shadow-md transition-all hover:-translate-y-0.5 flex items-center gap-2 group cursor-pointer text-sm sm:text-base"
-                  style={{ backgroundColor: activePrimaryColor }}
-                >
-                  <span>{cms.hero_primary_cta}</span>
-                  <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 group-hover:translate-x-1 transition-transform" />
-                </Link>
-                <button
-                  onClick={() => {
-                    trackActivity({
-                      module: "PUBLIC",
-                      activity_type: "SECTION_VIEW",
-                      title: "Membuka Modal Galeri Katalog Produk",
-                      page_url: "/",
-                    });
-                    setIsCatalogModalOpen(true);
-                  }}
-                  className="px-6 sm:px-8 py-3.5 sm:py-4 bg-white text-stone-800 hover:text-[#b02524] font-bold rounded-2xl shadow-sm border border-stone-200 hover:border-[#b02524]/30 hover:bg-[#b02524]/5 transition-all cursor-pointer text-sm sm:text-base"
-                >
-                  {cms.hero_secondary_cta}
-                </button>
-              </div>
-
-              {/* Key Executive Trust Badges / Factory Stats (Premium Frosted Glassmorphism) */}
-              {cms.show_stats && cms.stats && cms.stats.length > 0 && (
-                <div className="pt-1 sm:pt-1.5 relative">
-                  {/* Faint Ambient Diffusion Behind Glass Badges (pure radial fade, zero CSS blur filter) */}
-                  <div
-                    className="pointer-events-none absolute -inset-x-3 -inset-y-2 rounded-2xl opacity-15 -z-10"
-                    style={{
-                      background: `radial-gradient(ellipse 80% 90% at 28% 50%, ${activePrimaryColor}0D 0%, ${activeSurfaceTint}4D 48%, rgba(255,255,255,0) 100%)`,
-                    }}
-                    aria-hidden="true"
-                  />
-                  <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-2.5 md:gap-3">
-                    {cms.stats.slice(0, 3).map((stat, idx) => {
-                      const IconComp = statIcons[idx % statIcons.length];
-                      return (
-                        <div
-                          key={idx}
-                          className="hero-stat-card public-glass-stat-card group rounded-xl sm:rounded-xl px-3.5 py-2.5 sm:px-3 sm:py-2 md:px-3.5 md:py-2.5 flex items-center gap-3 sm:gap-2.5 md:gap-3 sm:w-auto"
-                        >
-                          {/* Faint (Samar) Gaussian-Blurred Color Accent Diffusing Through the Glass */}
-                          <span
-                            className="public-glass-accent-blur left-1 top-1/2 -translate-y-1/2 w-12 h-10"
-                            style={{ backgroundColor: activePrimaryColor }}
-                            aria-hidden="true"
-                          />
-                          <div className="public-glass-icon-well w-8 h-8 sm:w-7 sm:h-7 md:w-7.5 md:h-7.5 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 relative z-10">
-                            <IconComp
-                              className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-stone-600"
-                              strokeWidth={1.8}
-                              aria-hidden="true"
-                            />
-                          </div>
-                          <div className="flex flex-col justify-center relative z-10">
-                            <div className="text-[13px] sm:text-xs md:text-[13px] font-extrabold tracking-tight text-stone-900 tabular-nums leading-tight whitespace-nowrap">
-                              <GsapStatStringCounter value={stat.value} />
-                            </div>
-                            <div className="text-[10px] sm:text-[9px] md:text-[9.5px] font-semibold text-stone-600 uppercase tracking-wider leading-tight mt-0.5 whitespace-nowrap">
-                              {stat.label}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-
+        <PavingHero themed={sceneThemeActive} cms={cms} onCatalog={() => setIsCatalogModalOpen(true)} />
+        <div className="paving-landing-sections">
         {/* Relocated About Info / Informasi Lokasi */}
         {cms.show_about && (
           <section className="relative z-30 max-w-[1200px] mx-auto px-4 lg:px-8 mb-12 sm:mb-16 lg:mb-24">
@@ -922,6 +664,7 @@ export default function PublicHome() {
             </GsapReveal>
           </section>
         )}
+        </div>
       </main>
 
       {/* Catalog Modal */}

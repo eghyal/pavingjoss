@@ -1,7 +1,5 @@
 import React, { useState, useMemo } from "react";
 import {
-  CheckCircle2,
-  Clock,
   AlertTriangle,
   LayoutGrid,
   List,
@@ -296,32 +294,24 @@ export function TeamTasksView({
           title="My Open"
           value={kpis.myOpen}
           subtitle="Assigned to you"
-          icon={<ListChecks />}
-          variant="default"
           isLoading={isLoading}
         />
         <StatCard
           title="Due 24h"
           value={kpis.dueSoon}
           subtitle="Upcoming targets"
-          icon={<Clock />}
-          variant="warning"
           isLoading={isLoading}
         />
         <StatCard
           title="Overdue"
           value={kpis.overdue}
           subtitle="Past deadline"
-          icon={<AlertTriangle />}
-          variant="danger"
           isLoading={isLoading}
         />
         <StatCard
           title="Completion"
           value={`${kpis.completionRate}%`}
           subtitle={`${kpis.completed} of ${tasks.length} resolved`}
-          icon={<CheckCircle2 />}
-          variant="success"
           isLoading={isLoading}
         />
       </div>

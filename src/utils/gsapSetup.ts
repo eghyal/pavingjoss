@@ -64,11 +64,6 @@ export function cleanupScrollerTriggers(scrollerEl: HTMLElement | null): void {
       trigger.kill();
     }
   });
-  try {
-    ScrollTrigger.scrollerProxy(scrollerEl, undefined as any);
-  } catch {
-    // Ignore if already removed
-  }
 }
 
 interface SharedObserverPool {

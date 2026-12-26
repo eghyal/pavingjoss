@@ -4,10 +4,8 @@ import {
   Database,
   RefreshCw,
   ShieldCheck,
-  Activity,
   Layers,
   Play,
-  HardDrive,
   Search,
   Factory,
   Package,
@@ -611,38 +609,24 @@ export default function CloudMigrationHub() {
           label="Tracked Tables"
           value={tableStats.length.toLocaleString()}
           subtitle={`${totalRecords.toLocaleString()} total local rows`}
-          icon={Layers}
-          variant="default"
           isLoading={loading}
         />
         <StatCard
           label="Cloud Synced"
           value={(syncStats?.totalSyncedItems || 0).toLocaleString()}
           subtitle="PostgreSQL primary records"
-          icon={Cloud}
-          variant="success"
           isLoading={loading}
         />
         <StatCard
           label="Outbox Queue"
           value={(outboxStats?.pendingCount || 0).toLocaleString()}
           subtitle={`${(outboxStats?.completedCount || 0).toLocaleString()} committed · ${outboxStats?.deadLetterCount || 0} DLQ`}
-          icon={Activity}
-          variant={
-            (outboxStats?.deadLetterCount || 0) > 0
-              ? "danger"
-              : (outboxStats?.pendingCount || 0) > 0
-                ? "warning"
-                : "default"
-          }
           isLoading={loading}
         />
         <StatCard
           label="Local Cache"
           value={`SQLite ${sqliteWal?.journalMode || "WAL"}`}
           subtitle={`${sqliteWal?.cdcHookedTables || tableStats.length} CDC tables active`}
-          icon={HardDrive}
-          variant="info"
           isLoading={loading}
         />
       </div>

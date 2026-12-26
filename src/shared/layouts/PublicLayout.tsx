@@ -1,3 +1,4 @@
+import "@/features/public/components/pavingHero.css";
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
@@ -15,9 +16,8 @@ import {
 import { cn } from "@/utils/format";
 import {
   DEFAULT_PUBLIC_CMS,
-  extractScenePaletteFromImage,
   formatAsciiAnnouncementSegments,
-  harmonizeScenePalette,
+  resolveEventPalette,
   isAnnualEventActive,
   mergePublicCms,
   PublicCmsConfig,
@@ -31,16 +31,55 @@ import {
 
 let cachedPublicCms: PublicCmsConfig | null = null;
 const cmsListeners = new Set<(cms: PublicCmsConfig) => void>();
-const verifiedOrnamentPalettes = new Map<
-  string,
-  { primary: string; secondary: string; surfaceTint: string; badgeText: string }
->();
+export function usePublicScene(cms: PublicCmsConfig) {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!cms.event_enabled) return;
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      const day = 86_400_000;
+      timer = window.setTimeout(update, day - (Date.now() + 7 * 3600000) % day);
+    };
+    function update() {
+      refresh(value => value + 1);
+      schedule();
+    }
+    schedule();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [cms.event_enabled]);
+
+  return resolveScene(cms);
+}
+
+function resolveScene(cms: PublicCmsConfig) {
+  const eventActive = isAnnualEventActive(cms);
+  const sceneThemeActive = eventActive && cms.event_scene_auto_theme;
+  const palette = sceneThemeActive
+    ? resolveEventPalette(cms)
+    : { primary: "#b02524", secondary: "#8e1d1c", surfaceTint: "#fff1e6", badgeText: "#591414" };
+  const sceneProps = {
+    "data-public-scene": sceneThemeActive ? "active" : "brand",
+    style: {
+      "--scene-primary": palette.primary,
+      "--scene-secondary": palette.secondary,
+      "--scene-surface": palette.surfaceTint,
+      "--scene-badge-text": palette.badgeText,
+    } as React.CSSProperties,
+  };
+  return { eventActive, sceneThemeActive, palette, sceneProps };
+}
 
 export function usePublicCmsConfig(
   override?: Partial<PublicCmsConfig> | null,
 ): PublicCmsConfig {
+  const overrideConfig = React.useMemo(() => override ? mergePublicCms(override) : null, [override]);
   const [cms, setCms] = useState<PublicCmsConfig>(() => {
-    if (override) return mergePublicCms(override);
+    if (overrideConfig) return overrideConfig;
     const liveSnap = getLatestCmsSnapshot<Partial<PublicCmsConfig>>("public");
     if (liveSnap) {
       const merged = mergePublicCms(liveSnap);
@@ -51,11 +90,12 @@ export function usePublicCmsConfig(
   });
 
   useEffect(() => {
-    if (override) {
-      setCms(mergePublicCms(override));
-      return;
-    }
-    const listener = (updated: PublicCmsConfig) => setCms(updated);
+    if (override) return;
+    let receivedUpdate = false;
+    const listener = (updated: PublicCmsConfig) => {
+      receivedUpdate = true;
+      setCms(updated);
+    };
     cmsListeners.add(listener);
 
     const unsubscribeLive = subscribeToCmsUpdates<Partial<PublicCmsConfig>>(
@@ -64,7 +104,7 @@ export function usePublicCmsConfig(
         const merged = mergePublicCms(data);
         cachedPublicCms = merged;
         cachedFooterCms = data;
-        setCms(merged);
+        listener(merged);
       },
     );
 
@@ -78,42 +118,12 @@ export function usePublicCmsConfig(
     let mounted = true;
     fetch("/api/cms/public", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then(async (data) => {
-        if (mounted && data && typeof data === "object") {
-          let merged = mergePublicCms(data);
-          // Self-heal auto-theme palette if an uploaded ornament banner exists
-          if (merged.event_scene_auto_theme && merged.event_ornament_url) {
-            const cachedPal = verifiedOrnamentPalettes.get(merged.event_ornament_url);
-            if (cachedPal) {
-              merged = {
-                ...merged,
-                event_primary_color: cachedPal.primary,
-                event_secondary_color: cachedPal.secondary,
-                event_surface_tint: cachedPal.surfaceTint,
-                event_badge_text_color: cachedPal.badgeText,
-              };
-            } else {
-              try {
-                const extracted = await extractScenePaletteFromImage(merged.event_ornament_url);
-                verifiedOrnamentPalettes.set(merged.event_ornament_url, extracted);
-                merged = {
-                  ...merged,
-                  event_primary_color: extracted.primary,
-                  event_secondary_color: extracted.secondary,
-                  event_surface_tint: extracted.surfaceTint,
-                  event_badge_text_color: extracted.badgeText,
-                };
-              } catch {
-                // ignore CORS on external non-data URLs
-              }
-            }
-          }
-          if (mounted) {
-            cachedPublicCms = merged;
-            recordServerCmsSnapshot("public", merged);
-            setCms(merged);
-          }
-        }
+      .then((data) => {
+        if (!mounted || receivedUpdate || !data || typeof data !== "object") return;
+        const merged = mergePublicCms(data);
+        cachedPublicCms = merged;
+        recordServerCmsSnapshot("public", merged);
+        setCms(merged);
       })
       .catch(() => {});
 
@@ -124,70 +134,28 @@ export function usePublicCmsConfig(
     };
   }, [override]);
 
-  return override ? mergePublicCms(override) : cms;
+  return overrideConfig ?? cms;
 }
 
 export function PublicTopExperience({
   cmsOverride,
+  landing = false,
   extraAnnouncementText,
+  home = false,
   previewMode = false,
 }: {
   cmsOverride?: Partial<PublicCmsConfig> | null;
   extraAnnouncementText?: string;
+  home?: boolean;
   previewMode?: boolean;
+  landing?: boolean;
 }) {
   const cms = usePublicCmsConfig(cmsOverride);
-  const eventActive = isAnnualEventActive(cms);
-  const sceneThemeActive = eventActive && cms.event_scene_auto_theme;
-
-  const harmonizedPalette = sceneThemeActive
-    ? harmonizeScenePalette({
-        primary: cms.event_primary_color || "#27272a",
-        secondary: cms.event_secondary_color || "#18181b",
-        surfaceTint: cms.event_surface_tint || "#f4f4f5",
-        badgeText: cms.event_badge_text_color || "#262626",
-      })
-    : {
-        primary: "#b02524",
-        secondary: "#8e1d1c",
-        surfaceTint: "#fff1f2",
-        badgeText: "#8e1d1c",
-      };
-
+  const { eventActive, sceneThemeActive, palette: harmonizedPalette } = resolveScene(cms);
   const primaryColor = harmonizedPalette.primary;
   const secondaryColor = harmonizedPalette.secondary;
   const surfaceTint = harmonizedPalette.surfaceTint;
   const badgeTextColor = harmonizedPalette.badgeText;
-
-  useEffect(() => {
-    if (previewMode) return;
-    const root = document.documentElement;
-    if (sceneThemeActive) {
-      root.setAttribute("data-public-scene", "active");
-      root.style.setProperty("--scene-primary", primaryColor);
-      root.style.setProperty("--scene-secondary", secondaryColor);
-      root.style.setProperty("--scene-surface", surfaceTint);
-      root.style.setProperty("--scene-badge-text", badgeTextColor);
-    } else {
-      root.removeAttribute("data-public-scene");
-      root.style.removeProperty("--scene-primary");
-      root.style.removeProperty("--scene-secondary");
-      root.style.removeProperty("--scene-surface");
-      root.style.removeProperty("--scene-badge-text");
-    }
-    return () => {
-      if (!previewMode) {
-        root.removeAttribute("data-public-scene");
-      }
-    };
-  }, [
-    sceneThemeActive,
-    primaryColor,
-    secondaryColor,
-    surfaceTint,
-    badgeTextColor,
-    previewMode,
-  ]);
 
   const combinedAnnouncementText = [
     cms.announcement_text,
@@ -212,10 +180,6 @@ export function PublicTopExperience({
     /[^0-9]/g,
     "",
   );
-  const ornamentHeight = Math.max(
-    56,
-    Math.min(160, Number(cms.event_ornament_height) || 88),
-  );
   const ornamentPosX =
     typeof cms.event_ornament_pos_x === "number" && !isNaN(cms.event_ornament_pos_x)
       ? cms.event_ornament_pos_x
@@ -227,9 +191,9 @@ export function PublicTopExperience({
 
   const alphaMaskStyle: React.CSSProperties = {
     WebkitMaskImage:
-      "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
+      "var(--ornament-mask, linear-gradient(180deg, black, #000f 55%, #0007 82%, transparent))",
     maskImage:
-      "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
+      "var(--ornament-mask, linear-gradient(180deg, black, #000f 55%, #0007 82%, transparent))",
   };
 
   return (
@@ -248,56 +212,56 @@ export function PublicTopExperience({
           animation-play-state: paused;
         }
         ${
-          sceneThemeActive
+          sceneThemeActive && !previewMode
             ? `
-          html[data-public-scene="active"] .bg-\\[\\#b02524\\] {
+          [data-public-scene="active"] .bg-\\[\\#b02524\\] {
             background-color: ${primaryColor} !important;
           }
-          html[data-public-scene="active"] .hover\\:bg-\\[\\#b02524\\]:hover,
-          html[data-public-scene="active"] .hover\\:bg-\\[\\#8e1d1c\\]:hover,
-          html[data-public-scene="active"] .hover\\:bg-\\[\\#961f1e\\]:hover,
-          html[data-public-scene="active"] .hover\\:bg-\\[\\#8d1d1c\\]:hover,
-          html[data-public-scene="active"] .hover\\:bg-red-800:hover {
+          [data-public-scene="active"] .hover\\:bg-\\[\\#b02524\\]:hover,
+          [data-public-scene="active"] .hover\\:bg-\\[\\#8e1d1c\\]:hover,
+          [data-public-scene="active"] .hover\\:bg-\\[\\#961f1e\\]:hover,
+          [data-public-scene="active"] .hover\\:bg-\\[\\#8d1d1c\\]:hover,
+          [data-public-scene="active"] .hover\\:bg-red-800:hover {
             background-color: ${secondaryColor} !important;
           }
-          html[data-public-scene="active"] .text-\\[\\#b02524\\],
-          html[data-public-scene="active"] .hover\\:text-\\[\\#b02524\\]:hover,
-          html[data-public-scene="active"] .group:hover .group-hover\\:text-\\[\\#b02524\\] {
+          [data-public-scene="active"] .text-\\[\\#b02524\\],
+          [data-public-scene="active"] .hover\\:text-\\[\\#b02524\\]:hover,
+          [data-public-scene="active"] .group:hover .group-hover\\:text-\\[\\#b02524\\] {
             color: ${primaryColor} !important;
           }
-          html[data-public-scene="active"] .fill-\\[\\#b02524\\] {
+          [data-public-scene="active"] .fill-\\[\\#b02524\\] {
             fill: ${primaryColor} !important;
           }
-          html[data-public-scene="active"] .border-\\[\\#b02524\\],
-          html[data-public-scene="active"] .hover\\:border-\\[\\#b02524\\]:hover {
+          [data-public-scene="active"] .border-\\[\\#b02524\\],
+          [data-public-scene="active"] .hover\\:border-\\[\\#b02524\\]:hover {
             border-color: ${primaryColor} !important;
           }
-          html[data-public-scene="active"] .from-\\[\\#b02524\\] {
+          [data-public-scene="active"] .from-\\[\\#b02524\\] {
             --tw-gradient-from: ${primaryColor} var(--tw-gradient-from-position) !important;
           }
-          html[data-public-scene="active"] .via-\\[\\#961f1e\\] {
+          [data-public-scene="active"] .via-\\[\\#961f1e\\] {
             --tw-gradient-via: ${secondaryColor} var(--tw-gradient-via-position) !important;
           }
-          html[data-public-scene="active"] .to-\\[\\#8d1d1c\\]\\/95,
-          html[data-public-scene="active"] .to-\\[\\#8e1d1c\\],
-          html[data-public-scene="active"] .to-red-600 {
+          [data-public-scene="active"] .to-\\[\\#8d1d1c\\]\\/95,
+          [data-public-scene="active"] .to-\\[\\#8e1d1c\\],
+          [data-public-scene="active"] .to-red-600 {
             --tw-gradient-to: ${secondaryColor} var(--tw-gradient-to-position) !important;
           }
-          html[data-public-scene="active"] .bg-rose-50,
-          html[data-public-scene="active"] .bg-red-50\\/90,
-          html[data-public-scene="active"] .bg-\\[\\#b02524\\]\\/10 {
+          [data-public-scene="active"] .bg-rose-50,
+          [data-public-scene="active"] .bg-red-50\\/90,
+          [data-public-scene="active"] .bg-\\[\\#b02524\\]\\/10 {
             background-color: ${surfaceTint} !important;
           }
-          html[data-public-scene="active"] .text-rose-700,
-          html[data-public-scene="active"] .text-red-700 {
+          [data-public-scene="active"] .text-rose-700,
+          [data-public-scene="active"] .text-red-700 {
             color: ${badgeTextColor} !important;
           }
-          html[data-public-scene="active"] .text-red-200 {
+          [data-public-scene="active"] .text-red-200 {
             color: ${primaryColor}38 !important;
           }
-          html[data-public-scene="active"] .border-rose-200,
-          html[data-public-scene="active"] .border-red-200\\/80,
-          html[data-public-scene="active"] .border-\\[\\#b02524\\]\\/20 {
+          [data-public-scene="active"] .border-rose-200,
+          [data-public-scene="active"] .border-red-200\\/80,
+          [data-public-scene="active"] .border-\\[\\#b02524\\]\\/20 {
             border-color: ${primaryColor}30 !important;
           }
         `
@@ -308,21 +272,21 @@ export function PublicTopExperience({
       {/* 1. TOP ANNOUNCEMENT BAR (Mineral Stone Strip, Crisp Mono Event Tag & Readable Ticker) */}
       {cms.announcement_enabled && combinedAnnouncementText && (
         <div
-          className="text-stone-800 border-b border-stone-200/80 py-2 px-3 sm:px-6 overflow-hidden relative z-20"
+          className={cn("py-2 px-3 sm:px-6 overflow-hidden relative z-20", landing ? "paving-landing-ticker" : "border-b border-stone-200/80 text-stone-800")}
           style={{
             fontFamily:
               "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-            background: sceneThemeActive
+            background: landing ? "var(--brand-strip)" : sceneThemeActive
               ? `linear-gradient(180deg, #F5F5F4 0%, ${surfaceTint}85 100%)`
               : "#F5F5F4",
           }}
         >
           <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-4 relative">
             {eventActive && cms.event_name && (
-              <div className="hidden sm:inline-flex items-center border-r border-stone-300/90 pr-3.5 shrink-0 z-20">
+              <div className="event-ticker-label hidden sm:inline-flex items-center border-r border-stone-300/90 pr-3.5 shrink-0 z-20">
                 <span
                   className="font-mono text-[11px] font-bold tracking-[0.14em] uppercase"
-                  style={{ color: badgeTextColor }}
+                  style={{ color: landing ? "white" : badgeTextColor }}
                 >
                   {cms.event_name}
                 </span>
@@ -379,17 +343,16 @@ export function PublicTopExperience({
       )}
 
       {/* 2. ANNUAL EVENT ORNAMENT BANNER (Auto Proportional 16:2 Ratio + Seamless Atmospheric Mist Transition) */}
-      {eventActive && cms.event_ornament_url && (
+      {eventActive && (
         <div
-          className="w-full aspect-[16/2] min-h-[68px] max-h-[260px] relative overflow-visible"
+          className="event-ornament w-full aspect-[16/2] min-h-[68px] max-h-[260px] relative overflow-hidden"
           style={{
-            aspectRatio: "16 / 2",
-            background: `linear-gradient(180deg, ${primaryColor}18 0%, ${surfaceTint}D9 62%, ${surfaceTint}66 100%)`,
+            background: `var(--ornament-backdrop, linear-gradient(180deg, ${primaryColor}18 0%, ${surfaceTint}D9 62%, ${surfaceTint}66 100%))`,
           }}
         >
           {/* Continuous Atmospheric Backdrop Glow extending behind the navbar & top of page */}
           <div
-            className="pointer-events-none absolute inset-x-0 -top-2 -bottom-16 z-0"
+            className="event-mist pointer-events-none absolute inset-x-0 -top-2 -bottom-16 z-0"
             style={{
               background: `radial-gradient(ellipse 90% 100% at 50% 0%, ${primaryColor}22 0%, ${surfaceTint}D9 54%, rgba(245, 245, 244, 0) 100%)`,
             }}
@@ -401,7 +364,7 @@ export function PublicTopExperience({
             className="w-full h-full relative z-10 overflow-hidden"
             style={alphaMaskStyle}
           >
-            {cms.event_ornament_fit === "repeat-x" ? (
+            {!home && cms.event_ornament_fit === "repeat-x" ? (
               <div
                 className="w-full h-full bg-repeat-x"
                 style={{
@@ -418,13 +381,13 @@ export function PublicTopExperience({
                 alt={cms.event_name || "Annual Event Ornament Banner"}
                 className={cn(
                   "w-full h-full select-none pointer-events-none",
-                  cms.event_ornament_fit === "contain"
+                  home || cms.event_ornament_fit === "contain"
                     ? "object-contain"
                     : "object-cover",
                 )}
                 style={{
                   objectPosition:
-                    cms.event_ornament_fit === "contain"
+                    home || cms.event_ornament_fit === "contain"
                       ? "center"
                       : `${ornamentPosX}% ${ornamentPosY}%`,
                 }}
@@ -436,7 +399,7 @@ export function PublicTopExperience({
 
           {/* Soft Feather Mist into Header so no hard border is ever visible */}
           <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 z-10"
+            className="event-mist pointer-events-none absolute inset-x-0 bottom-0 h-12 z-10"
             style={{
               background: `linear-gradient(180deg, rgba(255,255,255,0) 0%, ${surfaceTint}95 65%, ${surfaceTint}E6 100%)`,
             }}
@@ -450,33 +413,30 @@ export function PublicTopExperience({
 
 export function PublicHeader({
   cmsOverride,
+  landing = false,
 }: {
   cmsOverride?: Partial<PublicCmsConfig> | null;
+  landing?: boolean;
 } = {}) {
   const location = useLocation();
+  const home = landing && location.pathname === "/";
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header || !landing) return;
+    const update = () => header.toggleAttribute("data-compact", window.scrollY > 48);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, [landing]);
+
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isOpOpen, setIsOpOpen] = useState(false);
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const opDropdownRef = useRef<HTMLDivElement>(null);
-  const hoverOpenedAtRef = useRef<number>(0);
+  const opTriggerRef = useRef<HTMLButtonElement>(null);
+  const opPanelId = React.useId();
   const cms = usePublicCmsConfig(cmsOverride);
-  const eventActive = isAnnualEventActive(cms);
-  const sceneThemeActive = eventActive && cms.event_scene_auto_theme;
-  const harmonized = sceneThemeActive
-    ? harmonizeScenePalette({
-        primary: cms.event_primary_color || "#047857",
-        secondary: cms.event_secondary_color || "#b45309",
-        surfaceTint: cms.event_surface_tint || "#ecfdf5",
-        badgeText: cms.event_badge_text_color || "#065f46",
-      })
-    : {
-        primary: "#b02524",
-        secondary: "#8e1d1c",
-        surfaceTint: "#fff1f2",
-        badgeText: "#8e1d1c",
-      };
-
-  const activeAccent = harmonized.primary;
+  const { eventActive, sceneThemeActive, palette: harmonized } = resolveScene(cms);
   const activeSurfaceTint = harmonized.surfaceTint;
   const activeBadgeText = harmonized.badgeText;
 
@@ -493,7 +453,10 @@ export function PublicHeader({
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpOpen(false);
+      if (e.key === "Escape") {
+        setIsOpOpen(false);
+        opTriggerRef.current?.focus();
+      }
     };
     document.addEventListener("mousedown", handleOutside);
     document.addEventListener("keydown", handleEsc);
@@ -503,32 +466,9 @@ export function PublicHeader({
     };
   }, [isOpOpen]);
 
-  const handleMouseEnter = () => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    if (!isOpOpen) {
-      hoverOpenedAtRef.current = Date.now();
-    }
-    setIsOpOpen(true);
-  };
-
-  const handleMouseLeave = () => {
-    timeoutRef.current = setTimeout(() => {
-      setIsOpOpen(false);
-    }, 300); // 300ms robust delay
-  };
-
-  const handleOpButtonClick = () => {
-    // Prevent mouseenter + immediate click from toggling the newly opened menu closed
-    if (isOpOpen && Date.now() - hoverOpenedAtRef.current < 450) {
-      hoverOpenedAtRef.current = 0;
-      return;
-    }
-    setIsOpOpen((prev) => !prev);
-  };
-
   return (
     <>
-      <PublicTopExperience cmsOverride={cmsOverride} />
+      <PublicTopExperience cmsOverride={cms} landing={landing} home={home} />
 
       {isMobileMenuOpen && (
         <div
@@ -539,10 +479,11 @@ export function PublicHeader({
       )}
 
       <header
-        className="backdrop-blur-md border-b border-stone-200/90 sticky top-0 z-50 flex-none h-[72px] transition-colors duration-300"
+        ref={headerRef}
+        className={cn("backdrop-blur-md sticky top-0 z-50 flex-none h-[72px] transition-colors duration-300", landing ? "paving-landing-header" : "border-b border-stone-200/90")}
         style={{
           background:
-            eventActive && cms.event_ornament_url
+            landing ? "var(--brand-nav)" : eventActive && cms.event_ornament_url
               ? `linear-gradient(180deg, ${activeSurfaceTint}BA 0%, rgba(255,255,255,0.92) 100%)`
               : "rgba(255, 255, 255, 0.92)",
         }}
@@ -569,8 +510,8 @@ export function PublicHeader({
             </span>
             {eventActive && cms.event_name && (
               <span
-                className="hidden xl:inline-flex items-center border-l border-stone-300 pl-3 ml-1 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] leading-none whitespace-nowrap"
-                style={{ color: activeBadgeText }}
+                className="event-brand-label hidden xl:inline-flex items-center border-l border-stone-300 pl-3 ml-1 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] leading-none whitespace-nowrap"
+                style={{ color: landing ? "white" : activeBadgeText, maxWidth: "15rem", overflow: "hidden" }}
               >
                 {cms.event_name}
               </span>
@@ -649,17 +590,19 @@ export function PublicHeader({
             <div
               ref={opDropdownRef}
               className="hidden md:block relative"
-              onMouseEnter={handleMouseEnter}
-              onMouseLeave={handleMouseLeave}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setIsOpOpen(false);
+              }}
             >
               <button
                 type="button"
-                onClick={handleOpButtonClick}
+                ref={opTriggerRef}
+                onClick={() => setIsOpOpen(open => !open)}
                 aria-expanded={isOpOpen}
-                aria-haspopup="menu"
+                aria-controls={opPanelId}
                 className={cn(
                   "public-focus-ring flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold tracking-normal transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border select-none",
-                  isOpOpen
+                  landing ? "paving-portal" : isOpOpen
                     ? "bg-stone-100 border-stone-300 text-stone-900 shadow-xs"
                     : "bg-white hover:bg-stone-50 border-stone-200 hover:border-stone-300 text-stone-700 hover:text-stone-950 shadow-2xs",
                 )}
@@ -680,20 +623,22 @@ export function PublicHeader({
               </button>
 
               <div
+                id={opPanelId}
+                inert={!isOpOpen}
                 className={cn(
-                  "absolute top-full right-0 pt-2 w-48 transition-all duration-150 z-50",
+                  "absolute top-full right-0 mt-2 w-48 transition-[opacity,transform,translate] duration-150 z-50 motion-reduce:transition-none",
+                  landing && "paving-portal-menu",
                   isOpOpen
                     ? "opacity-100 pointer-events-auto translate-y-0"
                     : "opacity-0 pointer-events-none -translate-y-1",
                 )}
               >
                 <div
-                  role="menu"
+                  data-portal-panel
                   className="bg-white/95 backdrop-blur-md border border-stone-200/90 rounded-xl shadow-lg shadow-stone-900/5 p-1.5 flex flex-col gap-0.5"
                 >
                   <Link
                     to="/login"
-                    role="menuitem"
                     onClick={() => setIsOpOpen(false)}
                     className="public-focus-ring flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-50 transition-colors group/link"
                   >
@@ -701,11 +646,8 @@ export function PublicHeader({
                     <span className="font-sans">Portal ERP</span>
                   </Link>
 
-                  <div className="h-px bg-stone-100 my-0.5" />
-
                   <Link
                     to="/hr-login"
-                    role="menuitem"
                     onClick={() => setIsOpOpen(false)}
                     className="public-focus-ring flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-50 transition-colors group/link"
                   >
@@ -734,7 +676,7 @@ export function PublicHeader({
 
         {/* Seamless Bottom Gradient Bridge into Public Page */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-full h-12 z-0"
+          className={cn("pointer-events-none absolute inset-x-0 top-full h-12 z-0", landing && "hidden")}
           style={{
             background:
               location.pathname === "/careers"
@@ -790,7 +732,7 @@ export function PublicHeader({
                 <span>Toko Pabrik</span>
               </Link>
 
-              <div className="mt-2 pt-2.5 border-t border-stone-200">
+              <div className={cn("mt-2 pt-2.5 border-t border-stone-200", landing && "paving-portal-mobile")}>
                 <span className="px-1 mb-2 text-[10px] font-mono font-medium text-stone-400 uppercase tracking-wider block">
                   Portal Operasional
                 </span>

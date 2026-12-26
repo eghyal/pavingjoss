@@ -1,3 +1,4 @@
+import { mirrorMeetingMessage, isThreadMember } from "../services/teamChatEvents.ts";
 import { teamIceConfig } from "../services/teamIceConfig.ts";
 /**
  * Team Hub REST API Router
@@ -871,6 +872,9 @@ teamRouter.post("/api/team/meetings", (req, res) => {
     ...(d.coHosts || []),
   ];
   if (d.threadId) {
+    if (d.threadId !== "THREAD-GENERAL" && !isThreadMember(d.threadId, user.username)) {
+      return res.status(403).json({ error: "Only a conversation member can link a meeting." });
+    }
     try {
       const threadUsers = db
         .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
@@ -1013,12 +1017,8 @@ teamRouter.post("/api/team/meetings", (req, res) => {
         : `Scheduled Team meeting: **${d.title}** for ${new Date(primary.startTime).toLocaleString("en-US")}`
     }`;
     try {
-      db.prepare(
-        `INSERT INTO chat_messages (id, thread_id, sender_username, content, read_by)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(chatMsgId, d.threadId, user.username, cardContent, JSON.stringify([user.username]));
-      db.prepare("UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(d.threadId);
-    } catch {}
+      mirrorMeetingMessage(d.threadId, user.username, chatMsgId, cardContent);
+    } catch (err) { console.error("Meeting card delivery failed", err); }
   }
 
   // Real-time Socket.io invite notification to every invitee
@@ -1588,16 +1588,10 @@ teamRouter.post("/api/team/meetings/:id/share-resource", (req, res) => {
     const chatMsgId = `MSG-${crypto.randomBytes(6).toString("hex")}`;
     const createdAt = new Date().toISOString();
 
-    if (meeting.thread_id) {
-      try {
-        db.prepare(
-          `INSERT INTO chat_messages (id, thread_id, sender_username, content, read_by)
-           VALUES (?, ?, ?, ?, ?)`,
-        ).run(chatMsgId, meeting.thread_id, user.username, content, JSON.stringify([user.username]));
-        db.prepare("UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(
-          meeting.thread_id,
-        );
-      } catch {}
+    try {
+      mirrorMeetingMessage(meeting.thread_id, user.username, chatMsgId, content);
+    } catch (err) {
+      console.error("Meeting resource delivery failed", err);
     }
 
     if (io) {
@@ -2319,18 +2313,15 @@ teamRouter.post("/api/team/meetings/:id/publish-tasks", (req, res) => {
       )
       .join("\n");
     try {
-      db.prepare(
-        `INSERT INTO chat_messages (id, thread_id, sender_username, content, read_by)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(
-        `MSG-${crypto.randomBytes(6).toString("hex")}`,
+      mirrorMeetingMessage(
         meeting.thread_id,
         user.username,
+        `MSG-${crypto.randomBytes(6).toString("hex")}`,
         `[TEAM_MINUTES_CARD]${minutesPayload}[/TEAM_MINUTES_CARD]\nPublished **${createdTasks.length} action task(s)** from **${meeting.title}**:\n${checklist}`,
-        JSON.stringify([user.username]),
       );
-      db.prepare("UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(meeting.thread_id);
-    } catch {}
+    } catch (err) {
+      console.error("Meeting minutes delivery failed", err);
+    }
   }
 
   // Push live Socket.io assignment notifications to every assignee

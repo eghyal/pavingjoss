@@ -4,7 +4,6 @@ import {
   Wrench,
   Scale,
   Package,
-  FileText,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/shared/contexts/ToastContext";
@@ -164,16 +163,12 @@ export const IntegrityReconciliationWidget: React.FC<{
               : `${report?.stockIntegrity?.discrepancyCount || 0} Discrepancies`
           }
           subtitle={`${report?.stockIntegrity?.totalItemsAudited || 0} SKUs verified`}
-          icon={Package}
-          variant={report?.stockIntegrity?.isHealthy ? "success" : "warning"}
           isLoading={loading}
         />
         <StatCard
           label="Physical vs Movement"
           value={`${(report?.stockIntegrity?.totalPhysicalQtySum || 0).toLocaleString()} u`}
           subtitle={`Movement sum: ${(report?.stockIntegrity?.totalCalculatedQtySum || 0).toLocaleString()} u`}
-          icon={Package}
-          variant="default"
           isLoading={loading}
         />
         <StatCard
@@ -184,18 +179,12 @@ export const IntegrityReconciliationWidget: React.FC<{
               : `${report?.generalLedgerIntegrity?.unbalancedCount || 0} Unbalanced`
           }
           subtitle={`${report?.generalLedgerIntegrity?.totalEntriesAudited || 0} journals audited`}
-          icon={Scale}
-          variant={
-            report?.generalLedgerIntegrity?.isHealthy ? "success" : "danger"
-          }
           isLoading={loading}
         />
         <StatCard
           label="Total Ledger Volume"
           value={formatIDR(report?.generalLedgerIntegrity?.totalDebit || 0)}
           subtitle={`Variance: ${formatIDR(report?.generalLedgerIntegrity?.variance || 0)}`}
-          icon={FileText}
-          variant="default"
           isLoading={loading}
         />
       </div>

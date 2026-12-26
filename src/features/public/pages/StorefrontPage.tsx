@@ -4,6 +4,7 @@ import {
   PublicFooter,
   PublicTopExperience,
   usePublicCmsConfig,
+  usePublicScene,
 } from "@/shared/layouts/PublicLayout";
 import { ProductCard } from "@/features/public/components/shop/ProductCard";
 import { ProductDetailModal } from "@/features/public/components/shop/ProductDetailModal";
@@ -37,8 +38,6 @@ import { fetchJsonWithSmartCache, invalidateSmartCache } from "@/utils/clientCac
 import { trackPageView, trackSearch, trackFilter, trackProductView, trackCartAdd, rotateVisitorSession } from "@/services/visitorAnalyticsService";
 import {
   DEFAULT_SHOP_CMS,
-  harmonizeScenePalette,
-  isAnnualEventActive,
   mergeShopCms,
   ShopCmsConfig,
   ShopBundleItem,
@@ -47,7 +46,7 @@ import { getLatestCmsSnapshot, recordServerCmsSnapshot, subscribeToCmsUpdates } 
 import { subscribeToCatalogUpdates } from "@/utils/shopLiveSync";
 import { gsap, useGSAP } from "@/utils/gsapSetup";
 import { useSmoothScroll } from "@/shared/contexts/SmoothScrollContext";
-import { GsapReveal, KpiCounter, ParallaxLayer, useStaggerBatch } from "@/shared/motion/GsapMotion";
+import { GsapReveal, KpiCounter, useStaggerBatch } from "@/shared/motion/GsapMotion";
 
 export default function Shop() {
   const { showToast } = useToast();
@@ -98,32 +97,7 @@ export default function Shop() {
     return snap ? mergeShopCms(snap) : DEFAULT_SHOP_CMS;
   });
   const publicCms = usePublicCmsConfig();
-  const publicEventActive = isAnnualEventActive(publicCms);
-  const sceneThemeActive = publicEventActive && publicCms.event_scene_auto_theme;
-  const harmonized = useMemo(
-    () =>
-      sceneThemeActive
-        ? harmonizeScenePalette({
-            primary: publicCms.event_primary_color || "#047857",
-            secondary: publicCms.event_secondary_color || "#b45309",
-            surfaceTint: publicCms.event_surface_tint || "#ecfdf5",
-            badgeText: publicCms.event_badge_text_color || "#065f46",
-          })
-        : {
-            primary: "#b02524",
-            secondary: "#8e1d1c",
-            surfaceTint: "#fff1f2",
-            badgeText: "#8e1d1c",
-          },
-    [
-      sceneThemeActive,
-      publicCms.event_primary_color,
-      publicCms.event_secondary_color,
-      publicCms.event_surface_tint,
-      publicCms.event_badge_text_color,
-    ],
-  );
-  const activeSurfaceTint = harmonized.surfaceTint;
+  const { sceneProps, sceneThemeActive, palette: harmonized } = usePublicScene(publicCms);
   const activePrimaryColor = harmonized.primary;
   const activeSecondaryColor = harmonized.secondary;
 
@@ -685,10 +659,10 @@ export default function Shop() {
             return;
           }
           gsap.from(".shop-hero-stagger", {
-            autoAlpha: 0,
+            autoAlpha: 0.76,
             y: 16,
-            duration: 0.55,
-            stagger: 0.07,
+            duration: 0.38,
+            stagger: 0.045,
             ease: "power3.out",
             clearProps: "transform,opacity,visibility",
           });
@@ -715,9 +689,9 @@ export default function Shop() {
   });
 
   return (
-    <div className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased">
+    <div {...sceneProps} className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased">
       {/* Unified Light-Gray ASCII Marquee Top Bar + Annual Event Ornament Banner & Scene Theme */}
-      <PublicTopExperience
+      <PublicTopExperience landing cmsOverride={publicCms}
         extraAnnouncementText={
           shopCms.announcement_enabled && shopCms.announcement_text
             ? shopCms.announcement_text
@@ -742,69 +716,14 @@ export default function Shop() {
         onLogoutCustomer={handleLogoutCustomer}
       />
 
-      {/* Sleek, Clean & Simple Header with Continuous Seamless Atmospheric Gradient Blend */}
-      <section
-        ref={shopHeroRef}
-        className="border-b border-stone-200/40 py-5 sm:py-7 relative overflow-hidden"
-        style={{
-          background: sceneThemeActive
-            ? `radial-gradient(ellipse 95% 100% at 50% 0%, ${activePrimaryColor}12 0%, ${activeSurfaceTint}B8 48%, #faf9f6 100%)`
-            : "radial-gradient(ellipse 95% 100% at 50% 0%, rgba(176, 37, 36, 0.05) 0%, rgba(255, 241, 242, 0.52) 48%, #faf9f6 100%)",
-        }}
-      >
-        <ParallaxLayer
-          speed={-22}
-          ariaHidden
-          className="pointer-events-none absolute -top-12 right-8 w-72 h-72 rounded-full opacity-55"
-          style={{
-            background: `radial-gradient(circle at center, ${activeSurfaceTint} 0%, transparent 72%)`,
-          }}
-        />
-        <div className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
-          {/* Catalog Section Label */}
-          <div className="shop-hero-stagger flex items-center gap-2 mb-2 sm:mb-3">
-            <span className="public-glass-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider text-stone-800">
-              <span
-                className="public-glass-accent-blur -left-1 top-1/2 -translate-y-1/2 w-12 h-7"
-                style={{ backgroundColor: activePrimaryColor }}
-                aria-hidden="true"
-              />
-              <span className="w-1.5 h-1.5 rounded-full bg-stone-400/70 relative z-10" />
-              <span className="relative z-10">Katalog Toko Pabrik</span>
-            </span>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-            <div className="shop-hero-stagger">
-              <h1 className="text-xl sm:text-3xl font-black text-stone-900 tracking-tight">
-                {shopCms.header_title}
-              </h1>
-              <p className="text-xs sm:text-sm text-stone-500 mt-0.5 sm:mt-1">
-                {shopCms.header_subtitle}
-              </p>
-            </div>
-            <div className="shop-hero-stagger flex flex-wrap items-center gap-2.5 text-xs">
-              <div className="public-glass-stat-card inline-flex items-center gap-2.5 font-bold text-stone-800 px-3.5 py-2 rounded-xl">
-                <span
-                  className="public-glass-accent-blur left-1 top-1/2 -translate-y-1/2 w-10 h-8 bg-emerald-500"
-                  aria-hidden="true"
-                />
-                <span className="public-glass-icon-well w-6 h-6 rounded-lg flex items-center justify-center shrink-0 relative z-10">
-                  <ShieldCheck className="w-3.5 h-3.5 text-stone-600" />
-                </span>
-                <span className="relative z-10">{shopCms.trust_badge_1}</span>
-              </div>
-              <div className="public-glass-stat-card inline-flex items-center gap-2.5 font-bold text-stone-800 px-3.5 py-2 rounded-xl">
-                <span
-                  className="public-glass-accent-blur left-1 top-1/2 -translate-y-1/2 w-10 h-8"
-                  style={{ backgroundColor: activePrimaryColor }}
-                  aria-hidden="true"
-                />
-                <span className="public-glass-icon-well w-6 h-6 rounded-lg flex items-center justify-center shrink-0 relative z-10">
-                  <Truck className="w-3.5 h-3.5 text-stone-600" />
-                </span>
-                <span className="relative z-10">{shopCms.trust_badge_2}</span>
-              </div>
+      <section ref={shopHeroRef} className="brand-banner shop-banner">
+        <div className="brand-banner-inner">
+          <div>
+            <h1 className="shop-hero-stagger">{shopCms.header_title}</h1>
+            <p className="shop-hero-stagger brand-description">{shopCms.header_subtitle}</p>
+            <div className="shop-hero-stagger shop-trust">
+              {shopCms.trust_badge_1 && <span><ShieldCheck size={17} />{shopCms.trust_badge_1}</span>}
+              {shopCms.trust_badge_2 && <span><Truck size={17} />{shopCms.trust_badge_2}</span>}
             </div>
           </div>
         </div>
@@ -840,9 +759,9 @@ export default function Shop() {
             <button
               type="button"
               onClick={() => handleOpenRfqModal(null)}
-              className="px-5 py-3 rounded-xl bg-white hover:bg-stone-100 text-stone-900 text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-sm transition-all cursor-pointer active:scale-95"
+              className="px-5 py-3 rounded-full bg-black/30 hover:bg-black/45 border border-white/50 text-white text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-sm transition-all cursor-pointer active:scale-95"
             >
-              <FileText className="w-4 h-4 text-[#b02524]" />
+              <FileText className="w-4 h-4" />
               <span>{shopCms.promo_cta_text}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -930,11 +849,8 @@ export default function Shop() {
                 setSelectedCategory("ALL");
                 trackFilter("Kategori Produk", "Semua Produk", "SHOP");
               }}
-              className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
-                selectedCategory === "ALL"
-                  ? "bg-[#b02524] text-white shadow-xs"
-                  : "bg-white text-stone-600 hover:bg-stone-100 border border-stone-200/80"
-              }`}
+              aria-pressed={selectedCategory === "ALL"}
+              className="shop-filter"
             >
               Semua Produk
             </button>
@@ -945,11 +861,8 @@ export default function Shop() {
                   setSelectedCategory(cat);
                   trackFilter("Kategori Produk", cat, "SHOP");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all touch-manipulation cursor-pointer ${
-                  selectedCategory === cat
-                    ? "bg-[#b02524] text-white shadow-xs"
-                    : "bg-white text-stone-600 hover:bg-stone-100 border border-stone-200/80"
-                }`}
+                aria-pressed={selectedCategory === cat}
+                className="shop-filter"
               >
                 {cat}
               </button>
@@ -957,7 +870,7 @@ export default function Shop() {
           </div>
 
           {/* Sort Selector & Product Count */}
-          <div className="flex items-center justify-between md:justify-end gap-3 sm:gap-4 w-full md:w-auto shrink-0">
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
             <span className="text-xs font-medium text-stone-500">
               Menampilkan <KpiCounter value={products.length} className="font-bold font-mono text-stone-900" /> Produk
             </span>
@@ -967,7 +880,8 @@ export default function Shop() {
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                className="pl-8 pr-8 py-2 bg-white border border-stone-200/90 rounded-xl text-xs font-bold text-stone-800 appearance-none hover:border-stone-400 focus:outline-hidden cursor-pointer shadow-2xs touch-manipulation"
+                aria-label="Urutkan produk"
+                className="shop-filter appearance-none px-8 max-w-full"
               >
                 <option value="popular">Paling Populer</option>
                 <option value="price_asc">Harga: Terendah ke Tertinggi</option>
@@ -985,9 +899,9 @@ export default function Shop() {
                   ? "Ajukan Penawaran Proyek (RFQ) ke Sales ERP"
                   : "Sign In untuk Mengajukan Penawaran Proyek (RFQ)"
               }
-              className="group pl-2.5 pr-3.5 py-1.5 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:via-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl text-xs font-bold inline-flex items-center gap-2 shadow-2xs hover:shadow-md hover:shadow-red-900/15 transition-all duration-200 cursor-pointer shrink-0 active:scale-[0.98]"
+              className="group shop-filter inline-flex items-center gap-2"
             >
-              <span className="w-6 h-6 rounded-lg bg-[#b02524]/10 group-hover:bg-white/20 text-[#b02524] group-hover:text-white flex items-center justify-center transition-colors shrink-0">
+              <span className="w-6 h-6 rounded-full bg-black/5 flex items-center justify-center transition-colors shrink-0">
                 <FileText className="w-3.5 h-3.5" />
               </span>
               <span className="tracking-tight">Ajukan RFQ Proyek</span>

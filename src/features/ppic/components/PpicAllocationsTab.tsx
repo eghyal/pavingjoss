@@ -1,5 +1,4 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { PackageCheck, CheckCircle2, AlertTriangle } from "lucide-react";
 import { useAuth } from "@/shared/contexts/AuthContext";
 import { useToast } from "@/shared/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
@@ -132,22 +131,16 @@ export const PpicAllocationsTab = memo(function PpicAllocationsTab() {
           title="Total Project Reservations"
           value={totalCount}
           subtitle="Synchronized with Warehouse SSOT"
-          icon={<PackageCheck />}
-          variant="default"
         />
         <StatCard
           title="Fully Allocated"
           value={readyCount}
           subtitle="Stock locked & ready for MES issue"
-          icon={<CheckCircle2 />}
-          variant="success"
         />
         <StatCard
           title="Active Shortages"
           value={shortageCount}
           subtitle="Requires free-stock lock or MRP PO"
-          icon={<AlertTriangle />}
-          variant={shortageCount > 0 ? "danger" : "success"}
         />
       </div>
 

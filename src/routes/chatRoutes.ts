@@ -1,3 +1,4 @@
+import { resolveCanonicalUsername, emitChatRefreshToThread, isThreadMember } from "../services/teamChatEvents.ts";
 import { Router } from "express";
 import db from "../db/database.ts";
 import crypto from "crypto";
@@ -49,17 +50,6 @@ function sameUserKey(a: unknown, b: unknown): boolean {
   return ka.length > 0 && ka === kb;
 }
 
-function resolveCanonicalUsername(raw: unknown): string {
-  const clean = String(raw || "").trim();
-  if (!clean) return "";
-  try {
-    const row = db
-      .prepare("SELECT username FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?)) LIMIT 1")
-      .get(clean) as { username: string } | undefined;
-    if (row?.username) return row.username;
-  } catch {}
-  return clean;
-}
 
 function parseReadBy(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -150,24 +140,6 @@ function healDirectThreadParticipants(threadId: string) {
   }
 }
 
-function emitChatRefreshToThread(threadId: string) {
-  try {
-    const io = (global as any).io;
-    if (!io || !threadId) return;
-    const members = db
-      .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
-      .all(threadId) as Array<{ username: string }>;
-    for (const m of members) {
-      const canonical = resolveCanonicalUsername(m.username);
-      if (canonical) {
-        io.to(`user:${canonical}`).emit("team:chat:refresh", { threadId });
-      }
-      if (m.username && m.username !== canonical) {
-        io.to(`user:${m.username}`).emit("team:chat:refresh", { threadId });
-      }
-    }
-  } catch {}
-}
 
 function getAuthUsername(req: any): string | null {
   const raw =
@@ -177,13 +149,6 @@ function getAuthUsername(req: any): string | null {
   return resolved || null;
 }
 
-function isThreadMember(threadId: string, username: string): boolean {
-  return Boolean(
-    db
-      .prepare("SELECT 1 FROM chat_participants WHERE thread_id = ? AND LOWER(TRIM(username)) = LOWER(TRIM(?))")
-      .get(threadId, username),
-  );
-}
 
 /** Semua route /threads/:id/* hanya untuk anggota percakapan. */
 chatRouter.use("/api/chat/threads/:id/:action", (req, res, next) => {
@@ -697,6 +662,11 @@ chatRouter.post("/api/chat/threads/:id/messages", (req, res) => {
     } = req.body;
     const id = "MSG-" + crypto.randomUUID();
 
+    if ((content != null && typeof content !== "string") ||
+        (!content?.trim() && !(typeof file_url === "string" && file_url.trim()))) {
+      return res.status(400).json({ error: "Message or attachment required" });
+    }
+
     // Ensure thread exists if sending to THREAD-GENERAL or ensure sender participates cleanly
     const thread = db
       .prepare("SELECT id, is_group FROM chat_threads WHERE id = ?")
@@ -713,35 +683,32 @@ chatRouter.post("/api/chat/threads/:id/messages", (req, res) => {
       return res.status(404).json({ error: "Conversation not found" });
     }
 
-    db.prepare(
-      `
-     INSERT INTO chat_messages (
-       id, thread_id, sender_username, content,
-       file_url, file_name, file_size, file_type,
-       forwarded_from, reply_to_id, reply_to_sender, reply_to_content
-     )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-   `,
-    ).run(
-      id,
-      req.params.id,
-      username,
-      content || null,
-      file_url || null,
-      file_name || null,
-      file_size || null,
-      file_type || null,
-      forwarded_from || null,
-      reply_to_id || null,
-      reply_to_sender || null,
-      reply_to_content || null,
-    );
-
-    try {
+    db.transaction(() => {
       db.prepare(
-        "UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      ).run(req.params.id);
-    } catch {}
+        `
+       INSERT INTO chat_messages (
+         id, thread_id, sender_username, content,
+         file_url, file_name, file_size, file_type,
+         forwarded_from, reply_to_id, reply_to_sender, reply_to_content
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     `,
+      ).run(
+        id,
+        req.params.id,
+        username,
+        content || null,
+        file_url || null,
+        file_name || null,
+        file_size || null,
+        file_type || null,
+        forwarded_from || null,
+        reply_to_id || null,
+        reply_to_sender || null,
+        reply_to_content || null,
+      );
+      db.prepare("UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(req.params.id);
+    })();
 
     healDirectThreadParticipants(req.params.id);
     emitChatRefreshToThread(req.params.id);

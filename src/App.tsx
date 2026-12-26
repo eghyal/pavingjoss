@@ -3,15 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, startTransition } from "react";
 import {
   BrowserRouter,
   Routes,
   Route,
   Navigate,
+  useParams,
   useLocation,
 } from "react-router-dom";
-import { MotionConfig, AnimatePresence, motion } from "motion/react";
+import { MotionConfig, AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Layout from "@/shared/layouts/Layout";
 import { ErrorBoundary } from "@/shared/components/ErrorBoundary";
 import { Loader } from "@/shared/components/Loader";
@@ -80,7 +81,11 @@ function lazyRetry<T extends React.ComponentType<any>>(
 const Overview = lazyRetry(() => import("@/features/dashboard/pages/DashboardPage"));
 const Quotations = lazyRetry(() => import("@/features/sales/pages/QuotationsPage"));
 const DataCenter = lazyRetry(() => import("@/features/admin/pages/DataCenterPage"));
-const ShopFloorExecution = lazyRetry(() => import("@/features/production/pages/ShopFloorExecutionPage"));
+function LegacyShopFloorProject() {
+  const { id } = useParams();
+  return <Navigate replace to={`/production/execution?${new URLSearchParams({ project: id ?? "", surface: "DOCUMENT" })}`} />;
+}
+const ShopFloorWorkspace = lazyRetry(() => import("@/features/production/pages/ShopFloorWorkspacePage"));
 const ManPower = lazyRetry(() => import("@/features/production/pages/ManPowerPage"));
 const MachineFleet = lazyRetry(() => import("@/features/production/pages/MachineFleetPage"));
 const Procurement = lazyRetry(() => import("@/features/procurement/pages/ProcurementPage"));
@@ -90,8 +95,6 @@ const PpicProjectDetail = lazyRetry(() => import("@/features/ppic/pages/PpicProj
 const Engineering = lazyRetry(() => import("@/features/production/pages/EngineeringPage"));
 const BopEngineeringPage = lazyRetry(() => import("@/features/production/pages/BopPage"));
 const ProjectDetails = lazyRetry(() => import("@/features/production/pages/ProjectDetailsPage"));
-const ShopFloorProjectDetail = lazyRetry(() => import("@/features/production/pages/ShopFloorProjectDetailPage"));
-const ShopFloorTerminal = lazyRetry(() => import("@/features/production/pages/terminal/FloorTerminalPage"));
 const IncomingMaterial = lazyRetry(() => import("@/features/qc/pages/IncomingMaterialQcPage"));
 const ProcessQualityControl = lazyRetry(() => import("@/features/qc/pages/ProcessQualityControlPage"));
 const Customers = lazyRetry(() => import("@/features/sales/pages/CustomersPage"));
@@ -119,9 +122,11 @@ const HumanResource = lazyRetry(() => import("@/features/hris/pages/HrPortalPage
 const EmployeeSelfService = lazyRetry(
   () => import("@/features/hris/pages/SelfServicePage"),
 );
-const PublicHome = lazyRetry(() => import("@/features/public/pages/LandingPage"));
-const Careers = lazyRetry(() => import("@/features/public/pages/CareersPage"));
-const Shop = lazyRetry(() => import("@/features/public/pages/StorefrontPage"));
+const publicImports = {
+  "/": () => import("@/features/public/pages/LandingPage"),
+  "/careers": () => import("@/features/public/pages/CareersPage"),
+  "/shop": () => import("@/features/public/pages/StorefrontPage"),
+};
 const ShopOAuthCallback = lazyRetry(() => import("@/features/public/pages/ShopOAuthCallbackPage"));
 const ShopManagement = lazyRetry(() => import("@/features/sales/pages/ShopAdminPage"));
 const PotentialCustomers = lazyRetry(() => import("@/features/sales/pages/LeadsPage"));
@@ -229,6 +234,65 @@ function PageWrapper({
   );
 }
 
+const publicPages = {
+  "/": lazyRetry(publicImports["/"]),
+  "/careers": lazyRetry(publicImports["/careers"]),
+  "/shop": lazyRetry(publicImports["/shop"]),
+};
+type PublicPath = keyof typeof publicPages;
+
+// Keep the previous scene mounted while the destination chunk loads. Resolve the
+// browser snapshot only after React commits the new scene and restores scroll.
+function PublicPageTransition() {
+  const target = (useLocation().pathname.toLowerCase().replace(/\/+$/, "") || "/") as PublicPath;
+  const [path, setPath] = useState(target);
+  const committed = useRef<(() => void) | null>(null);
+  const reduced = useReducedMotion();
+  const Page = publicPages[path];
+
+  useLayoutEffect(() => {
+    if (!window.location.hash) window.scrollTo({ top: 0, behavior: "instant" });
+    committed.current?.();
+    committed.current = null;
+  }, [path]);
+
+  useEffect(() => {
+    if (path === target) return;
+    const update = () => startTransition(() => setPath(target));
+    if (reduced || !document.startViewTransition) {
+      update();
+      return;
+    }
+    let cancelled = false;
+    let transition: ViewTransition | undefined;
+    // Fetch before taking the old snapshot so a slow connection never freezes the page.
+    publicImports[target]().then(() => {
+      if (cancelled) return;
+      transition = document.startViewTransition(() => {
+        if (cancelled) return;
+        return new Promise<void>((resolve) => {
+          committed.current = resolve;
+          update();
+        });
+      });
+      // Rapid history changes or a hidden tab can skip a snapshot.
+      transition.ready.catch(() => {});
+    }, () => {
+      if (!cancelled) update(); // Let lazyRetry handle a failed chunk.
+    });
+    return () => {
+      cancelled = true;
+      if (committed.current) {
+        committed.current();
+        committed.current = null;
+        transition?.skipTransition();
+      }
+    };
+  }, [target, path, reduced]);
+
+  return <div className="public-route min-h-screen"><Page /></div>;
+}
+
 function AnimatedRoutes() {
   const location = useLocation();
   const { user, isAuthChecking } = useAuth();
@@ -246,7 +310,9 @@ function AnimatedRoutes() {
     location.pathname.startsWith("/hr/") ||
     location.pathname === "/hris" ||
     location.pathname.startsWith("/hris/");
-  const shellKey = isPublicOrAuthRoute
+  const shellKey = Object.hasOwn(publicPages, location.pathname.toLowerCase().replace(/\/+$/, "") || "/")
+    ? "public-pages"
+    : isPublicOrAuthRoute
     ? location.pathname
     : isHrRoute
       ? "hr-shell"
@@ -254,42 +320,19 @@ function AnimatedRoutes() {
 
   return (
     <LenisRootProvider
-      active={isPublicOrAuthRoute}
+      active={isPublicOrAuthRoute && location.pathname !== "/"}
       routeKey={location.pathname}
     >
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={false}>
         <Routes location={location} key={shellKey}>
         {/* Unauthenticated / Public Routes */}
-        <Route
-          path="/"
-          element={
+        {Object.keys(publicPages).map((path) => (
+          <Route key={path} path={path} element={
             <Suspense fallback={<Loader fullScreen text="Loading..." />}>
-              <PageWrapper>
-                <PublicHome />
-              </PageWrapper>
+              <PublicPageTransition />
             </Suspense>
-          }
-        />
-        <Route
-          path="/careers"
-          element={
-            <Suspense fallback={<Loader fullScreen text="Loading..." />}>
-              <PageWrapper>
-                <Careers />
-              </PageWrapper>
-            </Suspense>
-          }
-        />
-        <Route
-          path="/shop"
-          element={
-            <Suspense fallback={<Loader fullScreen text="Loading Shop..." />}>
-              <PageWrapper>
-                <Shop />
-              </PageWrapper>
-            </Suspense>
-          }
-        />
+          } />
+        ))}
         <Route
           path="/shop/auth-callback"
           element={
@@ -539,7 +582,20 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorExecution />
+                              <ShopFloorWorkspace />
+                            </PageWrapper>
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/production/execution"
+                        element={
+                          <ProtectedRoute
+                            requiredAction={Action.VIEW_PRODUCTION}
+                            allowedRoles={["PRODUCTION"]}
+                          >
+                            <PageWrapper>
+                              <ShopFloorWorkspace />
                             </PageWrapper>
                           </ProtectedRoute>
                         }
@@ -578,7 +634,7 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorProjectDetail />
+                              <LegacyShopFloorProject />
                             </PageWrapper>
                           </ProtectedRoute>
                         }
@@ -591,7 +647,7 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorProjectDetail />
+                              <LegacyShopFloorProject />
                             </PageWrapper>
                           </ProtectedRoute>
                         }
@@ -630,7 +686,7 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorTerminal />
+                              <ShopFloorWorkspace />
                             </PageWrapper>
                           </ProtectedRoute>
                         }

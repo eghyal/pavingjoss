@@ -25,17 +25,14 @@ import { CareersTrackingPortalModal } from "@/features/public/components/Careers
 import { generatePDF } from "@/services/pdfExportService";
 import { gsap, useGSAP } from "@/utils/gsapSetup";
 import { useSmoothScroll } from "@/shared/contexts/SmoothScrollContext";
-import { ParallaxLayer, useStaggerBatch } from "@/shared/motion/GsapMotion";
+import { useStaggerBatch } from "@/shared/motion/GsapMotion";
 
 import {
   PublicHeader,
   PublicFooter,
   usePublicCmsConfig,
+  usePublicScene,
 } from "@/shared/layouts/PublicLayout";
-import {
-  harmonizeScenePalette,
-  isAnnualEventActive,
-} from "@/constants/cmsDefaults";
 import { trackPageView, trackJobView, trackJobApplyClick, trackFilter } from "@/services/visitorAnalyticsService";
 import {
   getLatestCmsSnapshot,
@@ -684,21 +681,7 @@ export default function Careers() {
   };
 
   const publicCms = usePublicCmsConfig();
-  const publicEventActive = isAnnualEventActive(publicCms);
-  const sceneThemeActive = publicEventActive && publicCms.event_scene_auto_theme;
-  const harmonized = sceneThemeActive
-    ? harmonizeScenePalette({
-        primary: publicCms.event_primary_color || "#047857",
-        secondary: publicCms.event_secondary_color || "#b45309",
-        surfaceTint: publicCms.event_surface_tint || "#ecfdf5",
-        badgeText: publicCms.event_badge_text_color || "#065f46",
-      })
-    : {
-        primary: "#b02524",
-        secondary: "#8d1d1c",
-        surfaceTint: "#fff1f2",
-        badgeText: "#8d1d1c",
-      };
+  const { sceneProps } = usePublicScene(publicCms);
 
   useGSAP(
     () => {
@@ -714,10 +697,10 @@ export default function Careers() {
             return;
           }
           gsap.from(".careers-hero-item", {
-            autoAlpha: 0,
+            autoAlpha: 0.76,
             y: 20,
-            duration: 0.6,
-            stagger: 0.08,
+            duration: 0.38,
+            stagger: 0.045,
             ease: "power3.out",
             clearProps: "transform,opacity,visibility",
           });
@@ -734,83 +717,42 @@ export default function Careers() {
   });
 
   return (
-    <div className="bg-[#FAF9F6] min-h-screen text-stone-900 font-sans pb-0 flex flex-col">
-      <PublicHeader />
-
-      {/* Hero Banner with Harmonized Monochromatic Scene Gradient & Seamless Top/Bottom Dissolve */}
-      <section
-        ref={careersHeroRef}
-        className="text-white pt-14 pb-20 lg:pt-20 lg:pb-24 px-4 relative overflow-hidden"
-        style={{
-          background: `linear-gradient(175deg, ${harmonized.primary} 0%, ${harmonized.secondary} 78%, #1c1917 100%)`,
-        }}
-      >
-        {/* Top Soft Atmospheric Feather from Header/Ornament into Hero */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-14 z-0"
-          style={{
-            background: `linear-gradient(180deg, ${harmonized.surfaceTint}38 0%, rgba(0,0,0,0) 100%)`,
-          }}
-          aria-hidden="true"
-        />
-
-        <ParallaxLayer speed={-28} ariaHidden className="absolute inset-0 opacity-10 pointer-events-none">
-          {/* Subtle grid pattern background */}
-          <div
-            className="w-full h-full"
-            style={{
-              backgroundImage:
-                "radial-gradient(ellipse at center, #fff 1px, transparent 1px)",
-              backgroundSize: "16px 16px",
-            }}
-          />
-        </ParallaxLayer>
-
-        <div className="container mx-auto max-w-5xl text-center relative z-10 transition-all duration-300">
-          <div className="careers-hero-item inline-flex items-center gap-3 text-[11px] font-mono font-bold text-white/85 mb-5 uppercase tracking-[0.22em]">
-            <span className="h-px w-6 bg-white/60" aria-hidden="true" />
-            <span>
+    <div {...sceneProps} className="bg-[#FAF9F6] min-h-screen text-stone-900 font-sans pb-0 flex flex-col">
+      <PublicHeader cmsOverride={publicCms} landing />
+      <section ref={careersHeroRef} className="brand-banner careers-banner">
+        <div className="brand-banner-inner">
+          <div>
+            <p className="careers-hero-item brand-eyebrow">
               {cmsContent?.hero_label || "Bergabung Bersama Kami"}
-            </span>
-            <span className="h-px w-6 bg-white/60" aria-hidden="true" />
+            </p>
+            <h1 className="careers-hero-item">
+              {cmsContent?.hero_title || "Membangun Masa Depan Infrastruktur Berkualitas"}
+            </h1>
+            <p className="careers-hero-item brand-description">
+              {cmsContent?.hero_subtitle ||
+                "Kami percaya keunggulan bermula dari dedikasi insan terbaik. Bergabunglah bersama CV Batu Emas Group untuk membangun karir cemerlang di industri manufaktur paving block dan beton pracetak modern."}
+            </p>
+            <div className="careers-hero-item brand-buttons">
+              <button
+                type="button"
+                onClick={() => {
+                  scrollTo("#jobs-section", { offset: -76 });
+                }}
+                className="paving-action paving-primary"
+              >
+                Jelajahi Lowongan Kerja
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTracking(true)}
+                className="paving-action paving-secondary"
+              >
+                Lacak Status Berkas Lamaran
+              </button>
+            </div>
           </div>
-          <h1 className="careers-hero-item public-editorial-heading text-3xl md:text-5xl font-semibold text-white mb-4">
-            {cmsContent?.hero_title || "Membangun Masa Depan Infrastruktur Berkualitas"}
-          </h1>
-          <p className="careers-hero-item text-white/90 text-sm md:text-base max-w-2xl mx-auto leading-relaxed">
-            {cmsContent?.hero_subtitle ||
-              "Kami percaya keunggulan bermula dari dedikasi insan terbaik. Bergabunglah bersama CV Batu Emas Group untuk membangun karir cemerlang di industri manufaktur paving block dan beton pracetak modern."}
-          </p>
-          <div className="careers-hero-item mt-8 flex flex-wrap justify-center gap-3.5">
-            <button
-              type="button"
-              onClick={() => {
-                scrollTo("#jobs-section", { offset: -20 });
-              }}
-              className="public-focus-ring min-h-[44px] px-6 bg-white hover:bg-stone-100 font-bold rounded-lg text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer"
-              style={{ color: harmonized.badgeText }}
-            >
-              Jelajahi Lowongan Kerja
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsTracking(true)}
-              className="public-focus-ring min-h-[44px] px-6 bg-white/12 border border-white/30 hover:bg-white/20 text-white font-semibold rounded-lg text-xs sm:text-sm uppercase tracking-wider transition-colors cursor-pointer"
-            >
-              Lacak Status Berkas Lamaran
-            </button>
-          </div>
-        </div>
 
-        {/* Seamless Bottom Fade-Out Gradient into #FAF9F6 Mineral Canvas */}
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
-          style={{
-            background:
-              "linear-gradient(180deg, rgba(250,249,246,0) 0%, rgba(250,249,246,0.5) 60%, #faf9f6 100%)",
-          }}
-          aria-hidden="true"
-        />
+        </div>
       </section>
 
       {/* Main Content Area (Clean composed spacing without negative overlap) */}

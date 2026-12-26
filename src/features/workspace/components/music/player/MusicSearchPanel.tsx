@@ -7,7 +7,7 @@ import { cn } from "@/utils/format";
 import { formatTrackTime, type MusicTrack } from "@/features/workspace/components/music/musicTypes";
 import { TrackThumbnail } from "./MusicSharedUI";
 
-const TRENDING_PRESET_LABEL = "Trending ID & Global";
+const TRENDING_PRESET_LABEL = "Trending on Audius";
 const PRESET_QUERIES = [
   TRENDING_PRESET_LABEL,
   "Lofi Hip Hop",
@@ -241,7 +241,7 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 isHost
-                  ? "Search song, artist, or paste URL..."
+                  ? "Search music or paste an audio URL…"
                   : `Host (${hostDisplayLabel}) controls playback & queue`
               }
               aria-autocomplete="list"
@@ -438,7 +438,7 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
           <div className="h-full px-4 flex items-center justify-center text-center text-[11px] text-stone-500 dark:text-stone-400">
             {hasSearched
               ? "No tracks matched. Try another query or paste a direct link."
-              : "Search any online song or paste a YouTube / audio link."}
+              : "Search Audius or paste a direct HTTPS audio link."}
           </div>
         ) : (
           searchResults.map((item) => {

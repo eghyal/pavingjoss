@@ -1242,7 +1242,11 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       }
     };
 
-    const handleWaiting = () => {
+    const matchesRoom = (code?: string) =>
+      !code || code.trim().toUpperCase() === activeMeeting.room_code.trim().toUpperCase();
+
+    const handleWaiting = (payload?: { roomCode?: string }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       setReconnecting(false);
       setStage("WAITING");
     };
@@ -1258,7 +1262,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       setStage("LOBBY");
     };
 
-    const handleJoinError = (payload: { message?: string; error?: string }) => {
+    const handleJoinError = (payload: { roomCode?: string; message?: string; error?: string }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       const msg = payload?.message || payload?.error || "Unable to join meeting.";
       if (stageRef.current === "IN_CALL" && !/ended|cancelled/i.test(msg)) {
         setReconnecting(true);
@@ -1289,6 +1294,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       room: LiveRoomState;
       existingPeers: LivePeerState[];
     }) => {
+      if (!matchesRoom(payload.room.roomCode)) return;
       setReconnecting(false);
       setRoomState(payload.room);
       setStage("IN_CALL");
@@ -1319,6 +1325,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     };
 
     const handleRoomState = (room: LiveRoomState) => {
+      if (!matchesRoom(room.roomCode)) return;
       setRoomState(room);
       const activeIds = new Set(room.peers.map((p) => p.socketId));
       pcsRef.current.forEach((pc, sid) => {
@@ -1337,6 +1344,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       sdp: RTCSessionDescriptionInit;
       roomCode: string;
     }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       try {
         const pc = getOrCreatePeerConnection(payload.fromSocketId, payload.roomCode);
         const polite = (socket.id || "") < payload.fromSocketId;
@@ -1365,9 +1373,11 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     };
 
     const handleAnswer = async (payload: {
+      roomCode?: string;
       fromSocketId: string;
       sdp: RTCSessionDescriptionInit;
     }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       try {
         const pc = pcsRef.current.get(payload.fromSocketId);
         if (pc) {
@@ -1378,9 +1388,11 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     };
 
     const handleIce = async (payload: {
+      roomCode?: string;
       fromSocketId: string;
       candidate: RTCIceCandidateInit;
     }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       try {
         if (!payload.candidate) return;
         const pc = pcsRef.current.get(payload.fromSocketId);
@@ -1394,7 +1406,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       } catch {}
     };
 
-    const handleForceMute = (payload: { by?: string }) => {
+    const handleForceMute = (payload: { roomCode?: string; by?: string }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       localStreamRef.current?.getAudioTracks().forEach((t) => {
         t.enabled = false;
       });
@@ -1403,13 +1416,15 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       showToast(`Muted by ${payload?.by || "host"}.`, "info");
     };
 
-    const handleRoleUpdated = (payload: { role?: string; by?: string }) => {
+    const handleRoleUpdated = (payload: { roomCode?: string; role?: string; by?: string }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       const label = payload?.role === "CO_HOST" ? "Co-Host" : "Participant";
       showToast(`Your role is now ${label} (updated by ${payload?.by || "Host"}).`, "info");
       onMeetingsUpdated();
     };
 
-    const handleKicked = (payload: { reason?: string }) => {
+    const handleKicked = (payload: { roomCode?: string; reason?: string }) => {
+      if (!matchesRoom(payload?.roomCode)) return;
       showToast(payload?.reason || "You were removed from the meeting.", "error");
       releaseAllHardware();
       onMeetingsUpdated();
@@ -1435,7 +1450,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       setSpeakingUsers((prev) => ({ ...prev, [payload.username!]: Date.now() }));
     };
 
-    const handleChatMessage = (msg: InCallChatMsg) => {
+    const handleChatMessage = (msg: InCallChatMsg & { roomCode?: string }) => {
+      if (!matchesRoom(msg.roomCode)) return;
       setInCallMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
     };
 

@@ -12,13 +12,11 @@ import {
   Filter,
   RefreshCw,
   Briefcase,
-  TrendingUp,
   FolderKanban,
   FileSpreadsheet,
   Send,
   ShoppingBag,
   Printer,
-  Clock,
   Calculator,
   Share2,
   ShieldCheck,
@@ -630,8 +628,6 @@ Best regards,`;
                   )
                 }
                 subtitle={`${quotations.length} total quotation record(s)`}
-                icon={TrendingUp}
-                variant="emerald"
                 isLoading={isLoading}
                 className="dark:bg-stone-900 dark:border-stone-800"
               />
@@ -643,8 +639,6 @@ Best regards,`;
                     ? `${revisionCount} returned for revision`
                     : "All pending quotes up to date"
                 }
-                icon={Clock}
-                variant={pendingCount > 0 ? "amber" : "default"}
                 isLoading={isLoading}
                 className="dark:bg-stone-900 dark:border-stone-800"
               />
@@ -652,8 +646,6 @@ Best regards,`;
                 title="Channel Mix"
                 value={`${b2bCount} B2B · ${retailCount} Retail`}
                 subtitle="Corporate project vs direct sales"
-                icon={FileSpreadsheet}
-                variant="default"
                 isLoading={isLoading}
                 className="dark:bg-stone-900 dark:border-stone-800"
               />
@@ -661,8 +653,6 @@ Best regards,`;
                 title="Issued NTP Mandates"
                 value={ntps.length}
                 subtitle="Converted production projects"
-                icon={Briefcase}
-                variant="info"
                 isLoading={isLoadingNtps}
                 className="dark:bg-stone-900 dark:border-stone-800"
               />

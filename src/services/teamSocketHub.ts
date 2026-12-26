@@ -1,3 +1,4 @@
+import { mirrorMeetingMessage } from "./teamChatEvents.ts";
 /**
  * Team Real-Time Socket.io Signaling & Presence Hub
  * Implements Jitsi-grade WebRTC Mesh Signaling, Lobby/Waiting Room, Moderator Controls,
@@ -495,9 +496,10 @@ export function terminateMeetingRoom(
   if (!key) return null;
 
   const row = db
-    .prepare("SELECT id, room_code FROM team_meetings WHERE UPPER(TRIM(id)) = UPPER(?) OR UPPER(TRIM(room_code)) = UPPER(?)")
-    .get(key, key) as { id: string; room_code: string } | undefined;
+    .prepare("SELECT id, room_code, status FROM team_meetings WHERE UPPER(TRIM(id)) = UPPER(?) OR UPPER(TRIM(room_code)) = UPPER(?)")
+    .get(key, key) as { id: string; room_code: string; status: string } | undefined;
 
+  const finalStatus = row?.status === "CANCELLED" ? "CANCELLED" : "ENDED";
   const roomCode = String(row?.room_code || key).trim().toUpperCase();
   const meetingId = row?.id || activeRooms.get(roomCode)?.meetingId;
 
@@ -513,8 +515,8 @@ export function terminateMeetingRoom(
   if (meetingId) {
     try {
       db.prepare(
-        "UPDATE team_meetings SET status = 'ENDED', ended_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      ).run(meetingId);
+        "UPDATE team_meetings SET status = ?, ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).run(finalStatus, meetingId);
       db.prepare(
         "UPDATE meeting_participants SET left_at = COALESCE(left_at, CURRENT_TIMESTAMP) WHERE meeting_id = ? AND joined_at IS NOT NULL AND left_at IS NULL",
       ).run(meetingId);
@@ -555,12 +557,13 @@ export function terminateMeetingRoom(
     io.in(`meet:${row.room_code}`).socketsLeave(`meet:${row.room_code}`);
   }
 
-  queueMeetingsChanged(io, { meetingId: meetingId || key, roomCode, status: "ENDED" });
+  queueMeetingsChanged(io, { meetingId: meetingId || key, roomCode, status: finalStatus });
   return meetingId ? { meetingId, roomCode } : null;
 }
 
-function leaveAllMeetingRooms(io: SocketIOServer, socket: Socket, username: string, reconnect = false) {
+function leaveAllMeetingRooms(io: SocketIOServer, socket: Socket, username: string, reconnect = false, onlyRoom?: string) {
   for (const [roomCode, room] of activeRooms.entries()) {
+    if (onlyRoom && onlyRoom !== roomCode) continue;
     let changed = false;
     if (room.waitingRoom.has(socket.id)) {
       room.waitingRoom.delete(socket.id);
@@ -596,6 +599,10 @@ function leaveAllMeetingRooms(io: SocketIOServer, socket: Socket, username: stri
     if (changed) {
       io.to(`meet:${roomCode}`).emit("team:room:state", serializeRoomState(room));
       const activeDirect = activeDirectCalls.get(room.meetingId);
+      if (!reconnect && activeDirect?.status === "RINGING" && sameUser(activeDirect.caller.username, username)) {
+        finalizeDirectCallSession(io, activeDirect.callId, "CANCELLED", username);
+        continue;
+      }
       if (activeDirect?.status === "CONNECTED") {
         if (!reconnect) {
           finalizeDirectCallSession(io, activeDirect.callId, "COMPLETED", username);
@@ -619,6 +626,7 @@ function leaveAllMeetingRooms(io: SocketIOServer, socket: Socket, username: stri
     }
   }
 
+  if (Array.from(activeRooms.values()).some(room => room.peers.has(socket.id))) return;
   // Restore presence from IN_MEETING -> ONLINE if still connected
   const sockets = userSockets.get(username);
   if (sockets && sockets.size > 0) {
@@ -746,6 +754,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
         const members = db
           .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
           .all(payload.threadId) as Array<{ username: string }>;
+        if (!members.some(m => sameUser(m.username, canonicalUsername))) return;
         for (const m of members) {
           if (!sameUser(m.username, canonicalUsername)) {
             io.to(`user:${m.username}`).emit("team:chat:typing", {
@@ -774,10 +783,11 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
 
         const room = getOrLoadRoom(roomCode);
         if (!room) {
-          socket.emit("team:room:error", { message: "Meeting room not found, ended, or cancelled." });
+          socket.emit("team:room:error", { roomCode, message: "Meeting room not found, ended, or cancelled." });
           return;
         }
 
+        if (room.peers.has(socket.id)) return;
         if (room.direct) {
           const call = activeDirectCalls.get(room.meetingId);
           const isCaller = call && sameUser(call.caller.username, canonicalUsername);
@@ -805,13 +815,13 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
 
         if (room.kickedUsernames.has(canonicalUsername) && !isRoomHostOrCoHost(room, canonicalUsername)) {
           socket.emit("team:room:error", {
-            message: "You were removed from this meeting room by a moderator.",
+            roomCode, message: "You were removed from this meeting room by a moderator.",
           });
           return;
         }
 
         if (room.isLocked && !canBypassLobby && !existingParticipant) {
-          socket.emit("team:room:error", { message: "This meeting room is currently locked by the host." });
+          socket.emit("team:room:error", { roomCode, message: "This meeting room is currently locked by the host." });
           return;
         }
 
@@ -893,8 +903,9 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     });
 
     // Leave meeting cleanly
-    socket.on("team:room:leave", () => {
-      leaveAllMeetingRooms(io, socket, username);
+    socket.on("team:room:leave", (payload?: { roomCode?: string }) => {
+      const code = String(payload?.roomCode || "").trim().toUpperCase();
+      leaveAllMeetingRooms(io, socket, canonicalUsername, false, code);
     });
 
     for (const kind of ["offer", "answer", "ice"] as const) {
@@ -987,15 +998,16 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
           case "MUTE_USER":
             if (payload.targetSocketId) {
               const targetPeer = room.peers.get(payload.targetSocketId);
-              if (targetPeer) targetPeer.audioEnabled = false;
-              io.to(payload.targetSocketId).emit("team:mod:force-mute", { by: username });
+              if (!targetPeer) return;
+              targetPeer.audioEnabled = false;
+              io.to(payload.targetSocketId).emit("team:mod:force-mute", { by: username, roomCode: room.roomCode });
             }
             break;
           case "MUTE_ALL":
             for (const [sid, p] of room.peers.entries()) {
               if (sid !== socket.id) {
                 p.audioEnabled = false;
-                io.to(sid).emit("team:mod:force-mute", { by: username });
+                io.to(sid).emit("team:mod:force-mute", { by: username, roomCode: room.roomCode });
               }
             }
             break;
@@ -1275,14 +1287,10 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
       // Also persist to linked Team chat thread if present
       try {
         const meeting = db.prepare("SELECT thread_id FROM team_meetings WHERE id = ?").get(room.meetingId) as any;
-        if (meeting?.thread_id) {
-          db.prepare(
-            `INSERT INTO chat_messages (id, thread_id, sender_username, content, read_by)
-             VALUES (?, ?, ?, ?, ?)`,
-          ).run(msgPayload.id, meeting.thread_id, username, content, JSON.stringify([username]));
-          db.prepare("UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(meeting.thread_id);
-        }
-      } catch {}
+        mirrorMeetingMessage(meeting?.thread_id, canonicalUsername, msgPayload.id, content);
+      } catch (err) {
+        console.error("Meeting chat persistence failed", err);
+      }
 
       io.to(`meet:${room.roomCode}`).emit("team:call:chat", msgPayload);
     });
@@ -1369,7 +1377,8 @@ function admitSocketToRoom(
       `INSERT INTO meeting_participants (id, meeting_id, username, display_name, department, role, rsvp_status, joined_at)
        VALUES (?, ?, ?, ?, ?, ?, 'ACCEPTED', CURRENT_TIMESTAMP)
        ON CONFLICT(meeting_id, username) DO UPDATE SET
-         joined_at = CURRENT_TIMESTAMP,
+         joined_at = COALESCE(meeting_participants.joined_at, CURRENT_TIMESTAMP),
+         left_at = NULL,
          rsvp_status = 'ACCEPTED'`,
     ).run(
       `MP-${crypto.randomBytes(5).toString("hex")}`,
@@ -1400,6 +1409,6 @@ function admitSocketToRoom(
   });
 
   // Broadcast updated room state & newcomer arrival to existing room members
-  socket.to(`meet:${room.roomCode}`).emit("team:peer:joined", peerState);
+  socket.to(`meet:${room.roomCode}`).emit("team:peer:joined", { ...peerState, roomCode: room.roomCode });
   io.to(`meet:${room.roomCode}`).emit("team:room:state", serializeRoomState(room));
 }

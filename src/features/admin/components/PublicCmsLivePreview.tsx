@@ -2,31 +2,37 @@ import React from "react";
 import {
   LayoutTemplate,
   ArrowRight,
-  CheckCircle2,
   Building2,
   MapPin,
 } from "lucide-react";
-import { PublicCmsConfig } from "@/constants/cmsDefaults";
-import { PublicTopExperience } from "@/shared/layouts/PublicLayout";
+import { PublicCmsConfig, DEFAULT_SHOP_CMS } from "@/constants/cmsDefaults";
+import { PublicTopExperience, usePublicScene } from "@/shared/layouts/PublicLayout";
 import { Badge } from "@/shared/ui";
 
 export interface PublicCmsLivePreviewProps {
   cms: PublicCmsConfig;
-  eventCurrentlyActive: boolean;
-  previewPrimaryColor: string;
-  previewSecondaryColor: string;
-  previewSurfaceTint: string;
-  previewBadgeText: string;
 }
 
-export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({
-  cms,
-  eventCurrentlyActive,
-  previewPrimaryColor,
-  previewSecondaryColor,
-  previewSurfaceTint,
-  previewBadgeText,
-}: PublicCmsLivePreviewProps) {
+export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({ cms }: PublicCmsLivePreviewProps) {
+  const [page, setPage] = React.useState<"Home" | "Careers" | "Shop">("Home");
+  const { sceneProps, eventActive: eventCurrentlyActive, palette } = usePublicScene(cms);
+  const previewPrimaryColor = palette.primary;
+  const [careers, setCareers] = React.useState<{ hero_title?: string; hero_subtitle?: string }>({});
+  const [shop, setShop] = React.useState(DEFAULT_SHOP_CMS);
+  React.useEffect(() => {
+    if (page === "Home") return;
+    const controller = new AbortController();
+    fetch("/api/cms/" + page.toLowerCase(), { signal: controller.signal, cache: "no-store" })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!data || controller.signal.aborted) return;
+        if (page === "Shop") setShop({ ...DEFAULT_SHOP_CMS, ...data });
+        else setCareers(data);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [page]);
+
   return (
     <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-4">
       <div className="bg-white rounded-xl border border-stone-200/90 shadow-2xs overflow-hidden">
@@ -48,85 +54,43 @@ export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({
           </div>
         </div>
 
-        {/* Simulated Public Canvas (No hard divider between Ornament Banner & Hero) */}
-        <div className="bg-[#F5F5F4] max-h-[680px] overflow-y-auto">
-          {/* 1 & 2: Live Top Announcement Marquee + Annual Event Ornament Banner */}
-          <PublicTopExperience cmsOverride={cms} previewMode={true} />
-
-          {/* Hero Preview with Seamless Ambient Scene Gradient Blend */}
-          <div
-            className="p-5 relative overflow-hidden border-b border-stone-200/70"
-            style={{
-              background: `radial-gradient(ellipse 95% 90% at 50% 0%, ${previewPrimaryColor}14 0%, ${previewSurfaceTint}E6 42%, #ffffff 80%, #F5F5F4 100%)`,
-            }}
-          >
-            <h3 className="text-2xl font-black tracking-tight text-stone-900 leading-tight">
-              {cms.hero_title_line1}{" "}
-              <span
-                className="text-transparent bg-clip-text"
-                style={{
-                  backgroundImage: `linear-gradient(90deg, ${previewPrimaryColor} 0%, ${previewSecondaryColor} 100%)`,
-                }}
-              >
-                {cms.hero_title_highlight}
-              </span>
+        <div className="flex gap-1 p-2">
+          {(["Home", "Careers", "Shop"] as const).map(name => (
+            <button type="button" key={name} aria-pressed={page === name} onClick={() => setPage(name)}
+              className="flex-1 rounded-full px-2 py-2 text-xs font-bold aria-pressed:bg-stone-900 aria-pressed:text-white">
+              {name}
+            </button>
+          ))}
+        </div>
+        <div {...sceneProps} data-home-event={(page === "Home" && eventCurrentlyActive) || undefined} className="home-preview-frame bg-[#F5F5F4] max-h-[680px] overflow-y-auto">
+          <PublicTopExperience cmsOverride={cms} previewMode landing home={page === "Home"}
+            extraAnnouncementText={page === "Shop" && shop.announcement_enabled ? shop.announcement_text : undefined} />
+          <div className={`brand-banner p-5 text-white [overflow-wrap:anywhere] ${page === "Home" ? "" : "text-center"}`}>
+            <h3 className="text-2xl font-black tracking-tight leading-tight">
+              {page === "Home" ? <>{cms.hero_title_line1}<br />{cms.hero_title_highlight}</> :
+                page === "Shop" ? shop.header_title : careers.hero_title || "Membangun Masa Depan Infrastruktur Berkualitas"}
             </h3>
-            <p className="mt-2 text-xs text-stone-600 leading-relaxed">
-              {cms.hero_subtitle}
+            <p className="mt-2 text-xs leading-relaxed">
+              {page === "Home" ? cms.hero_subtitle : page === "Shop" ? shop.header_subtitle : careers.hero_subtitle}
             </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <span
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-xs font-bold shadow-xs"
-                style={{ backgroundColor: previewPrimaryColor }}
-              >
-                {cms.hero_primary_cta}
-                <ArrowRight className="w-3.5 h-3.5" />
+            <div className={`mt-4 flex flex-wrap gap-2 text-xs font-bold ${page === "Home" ? "" : "justify-center"}`}>
+              <span className="inline-flex items-center gap-1 rounded-full px-3 py-2" style={{ background: palette.surfaceTint, color: palette.badgeText }}>
+                {page === "Home" ? cms.hero_primary_cta : page === "Shop" ? shop.trust_badge_1 : "Jelajahi Lowongan Kerja"}
+                {page === "Home" && <ArrowRight size={14} />}
               </span>
-              <span className="inline-flex items-center px-3.5 py-2 rounded-lg bg-white border border-stone-200 text-stone-800 text-xs font-bold">
-                {cms.hero_secondary_cta}
+              <span className="rounded-full border border-white/50 px-3 py-2">
+                {page === "Home" ? cms.hero_secondary_cta : page === "Shop" ? shop.trust_badge_2 : "Lacak Status Berkas Lamaran"}
               </span>
             </div>
-
-            {cms.show_stats && (
-              <div className="mt-4 relative">
-                <div
-                  className="pointer-events-none absolute -inset-x-2 -inset-y-1.5 rounded-xl blur-2xl opacity-15"
-                  style={{
-                    background: `radial-gradient(ellipse 80% 90% at 30% 50%, ${previewPrimaryColor}0D 0%, ${previewSurfaceTint}4D 50%, rgba(255,255,255,0) 100%)`,
-                  }}
-                  aria-hidden="true"
-                />
-                <div className="relative z-10 flex flex-wrap items-center gap-2">
-                  {cms.stats.map((s, i) => (
-                    <div
-                      key={i}
-                      className="public-glass-stat-card px-2.5 py-1.5 rounded-lg flex items-center gap-2 w-auto"
-                    >
-                      <span
-                        className="public-glass-accent-blur left-0.5 top-1/2 -translate-y-1/2 w-9 h-7"
-                        style={{ backgroundColor: previewPrimaryColor }}
-                        aria-hidden="true"
-                      />
-                      <div className="public-glass-icon-well w-6 h-6 rounded-md flex items-center justify-center shrink-0 relative z-10">
-                        <CheckCircle2 className="w-3 h-3 text-stone-600" />
-                      </div>
-                      <div className="flex flex-col justify-center relative z-10">
-                        <div className="text-[11px] font-extrabold text-stone-900 tabular-nums leading-tight whitespace-nowrap">
-                          {s.value}
-                        </div>
-                        <div className="text-[8.5px] text-stone-600 font-semibold uppercase tracking-wider leading-tight mt-0.5 whitespace-nowrap">
-                          {s.label}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            {page === "Home" && cms.show_stats && (
+              <div className="mt-4 flex flex-wrap gap-3 text-xs">
+                {cms.stats.slice(0, 3).map(stat => <span key={stat.label}>{stat.value} · {stat.label}</span>)}
               </div>
             )}
           </div>
 
           {/* About & Experts Preview */}
-          {(cms.show_about || cms.show_experts) && (
+          {page === "Home" && (cms.show_about || cms.show_experts) && (
             <div className="p-5 bg-stone-50/70 space-y-3">
               {cms.show_about && (
                 <div>
@@ -167,7 +131,7 @@ export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({
           )}
 
           {/* Portfolio Preview */}
-          {cms.show_portfolio && (
+          {page === "Home" && cms.show_portfolio && (
             <div className="p-5 bg-white space-y-3">
               <div className="flex items-center justify-between">
                 <div>
@@ -222,7 +186,7 @@ export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({
               <span>{cms.address_headline}</span>
             </div>
             <div className="text-xs text-stone-300">{cms.address_full}</div>
-            {cms.show_cta_banner && (
+            {page === "Home" && cms.show_cta_banner && (
               <div
                 className="mt-3 p-3 rounded-lg border border-white/15 flex items-center justify-between gap-2"
                 style={{ backgroundColor: `${previewPrimaryColor}45` }}

@@ -4,8 +4,6 @@ import {
   Search,
   RefreshCw,
   CheckCircle2,
-  Clock,
-  ShieldCheck,
   Eye,
   RotateCcw,
   Waves,
@@ -13,7 +11,6 @@ import {
   Plus,
   AlertTriangle,
   Filter,
-  TrendingUp,
   Package,
   FileText,
 } from "lucide-react";
@@ -381,8 +378,6 @@ export const PrRegistryTab = memo(function PrRegistryTab({
             )
           }
           subtitle={`${stats.total} active PR document(s)`}
-          icon={TrendingUp}
-          variant="emerald"
           isLoading={isLoading}
           className="dark:bg-stone-900 dark:border-stone-800"
         />
@@ -394,8 +389,6 @@ export const PrRegistryTab = memo(function PrRegistryTab({
               ? `${stats.revisionCount} returned for revision`
               : "Blocked from PO until authorized"
           }
-          icon={Clock}
-          variant={stats.pendingAuth > 0 ? "amber" : "default"}
           isLoading={isLoading}
           className="dark:bg-stone-900 dark:border-stone-800"
         />
@@ -403,8 +396,6 @@ export const PrRegistryTab = memo(function PrRegistryTab({
           title="Authorized for PO"
           value={stats.authorized}
           subtitle="Ready in Purchasing PO queue"
-          icon={ShieldCheck}
-          variant="success"
           isLoading={isLoading}
           className="dark:bg-stone-900 dark:border-stone-800"
         />
@@ -412,8 +403,6 @@ export const PrRegistryTab = memo(function PrRegistryTab({
           title="Live MRP Net Shortage"
           value={`${stats.totalNetShortage} unit`}
           subtitle={`${mrpCandidates.length} active project(s) · ${stats.readyProjects} ready`}
-          icon={Package}
-          variant={stats.totalNetShortage > 0 ? "amber" : "default"}
           isLoading={isLoading}
           className="dark:bg-stone-900 dark:border-stone-800"
         />

@@ -8,6 +8,7 @@ import type { Server as SocketIOServer, Socket } from "socket.io";
 import crypto from "crypto";
 import db from "../db/database.ts";
 import {
+  isAudioTrack,
   inferGenreLabel,
   resolveNextAutoplayTrack,
 } from "./musicDiscoveryService.ts";
@@ -202,10 +203,10 @@ function parseTrackJson(raw: string | null | undefined): MusicTrackPayload | nul
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.title) return null;
+    if (!parsed?.title || !isAudioTrack(parsed)) return null;
     return {
       id: String(parsed.id || ""),
-      trackSource: parsed.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE",
+      trackSource: "DIRECT_AUDIO",
       externalId: String(parsed.externalId || ""),
       title: String(parsed.title || "Untitled Track"),
       artist: String(parsed.artist || "Unknown Artist"),
@@ -225,7 +226,7 @@ function parseTrackJson(raw: string | null | undefined): MusicTrackPayload | nul
 function rowToTrack(row: any): MusicTrackPayload {
   return {
     id: String(row.id),
-    trackSource: row.track_source === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE",
+    trackSource: "DIRECT_AUDIO",
     externalId: String(row.external_id),
     title: String(row.title),
     artist: String(row.artist),
@@ -315,11 +316,11 @@ export function buildHydratedRoomState(roomId: string): HydratedMusicRoomState |
 
   const queueRows = db
     .prepare(
-      "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
+      "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
     )
     .all(roomId) as any[];
 
-  const queue = queueRows.map(rowToTrack);
+  const queue = queueRows.map(rowToTrack).filter(isAudioTrack);
   let currentTrack = parseTrackJson(room.current_track_json);
 
   // Refresh metadata from queue if present, or preserve inline track snapshot
@@ -365,7 +366,7 @@ export function listVisibleRoomsForUser(username: string, displayName?: string):
   const rows = db
     .prepare(
       `SELECT r.*,
-         (SELECT COUNT(*) FROM music_room_tracks t WHERE t.room_id = r.id) AS queue_count,
+         (SELECT COUNT(*) FROM music_room_tracks t WHERE t.room_id = r.id AND t.track_source = 'DIRECT_AUDIO') AS queue_count,
          EXISTS(
            SELECT 1 FROM music_room_members m
            WHERE m.room_id = r.id AND TRIM(m.username) = TRIM(?) COLLATE NOCASE
@@ -728,10 +729,10 @@ export async function executeMusicPlaybackUpdate(params: {
   const isHost = isUserRoomHost(room, username);
   const queueRows = db
     .prepare(
-      "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
+      "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
     )
     .all(roomId) as any[];
-  const queue = queueRows.map(rowToTrack);
+  const queue = queueRows.map(rowToTrack).filter(isAudioTrack);
   let currentTrack = parseTrackJson(room.current_track_json);
   let nextIsPlaying = Number(room.is_playing || 0) === 1;
   let nextPosSec = computeLivePositionSec(room, currentTrack);
@@ -839,49 +840,58 @@ export async function executeMusicPlaybackUpdate(params: {
         }
 
         const resolution = await resolveNextAutoplayTrack(currentTrack, excludeIds);
-        const resolved = resolution.track;
+        const latest = db.prepare("SELECT current_track_json, playback_updated_at FROM music_rooms WHERE id = ?").get(roomId) as any;
+        if (!latest || latest.current_track_json !== room.current_track_json || latest.playback_updated_at !== room.playback_updated_at) {
+          return {ok: true, roomState: buildHydratedRoomState(roomId)};
+        }
+        if (!resolution) {
+          nextIsPlaying = false;
+          nextPosSec = 0;
+        } else {
+          const resolved = resolution.track;
 
-        const maxOrderRow = db
-          .prepare(
-            "SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM music_room_tracks WHERE room_id = ?",
-          )
-          .get(roomId) as { max_order: number };
-        const sortOrder = Number(maxOrderRow?.max_order || 0) + 1;
-        const autoTrackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
-        const genreLabel = inferGenreLabel(
-          resolved.title,
-          resolved.artist,
-          resolved.album,
-          resolved.genre,
-        );
+          const maxOrderRow = db
+            .prepare(
+              "SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM music_room_tracks WHERE room_id = ?",
+            )
+            .get(roomId) as { max_order: number };
+          const sortOrder = Number(maxOrderRow?.max_order || 0) + 1;
+          const autoTrackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+          const genreLabel = inferGenreLabel(
+            resolved.title,
+            resolved.artist,
+            resolved.album,
+            resolved.genre,
+          );
 
-        db.prepare(
-          `INSERT INTO music_room_tracks (
-             id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          autoTrackId,
-          roomId,
-          resolved.trackSource,
-          String(resolved.externalId),
-          String(resolved.title).slice(0, 220),
-          String(resolved.artist || "Unknown Artist").slice(0, 180),
-          resolved.album ? String(resolved.album).slice(0, 180) : null,
-          genreLabel.slice(0, 80),
-          resolved.artworkUrl ? String(resolved.artworkUrl).slice(0, 500) : null,
-          resolved.streamUrl ? String(resolved.streamUrl).slice(0, 1000) : null,
-          Number(resolved.durationSec || 0),
-          resolution.addedByLabel,
-          sortOrder,
-        );
+          db.prepare(
+            `INSERT INTO music_room_tracks (
+               id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            autoTrackId,
+            roomId,
+            resolved.trackSource,
+            String(resolved.externalId),
+            String(resolved.title).slice(0, 220),
+            String(resolved.artist || "Unknown Artist").slice(0, 180),
+            resolved.album ? String(resolved.album).slice(0, 180) : null,
+            genreLabel.slice(0, 80),
+            resolved.artworkUrl ? String(resolved.artworkUrl).slice(0, 500) : null,
+            resolved.streamUrl ? String(resolved.streamUrl).slice(0, 1000) : null,
+            Number(resolved.durationSec || 0),
+            resolution.addedByLabel,
+            sortOrder,
+          );
 
-        const insertedRow = db
-          .prepare("SELECT * FROM music_room_tracks WHERE id = ?")
-          .get(autoTrackId);
-        currentTrack = rowToTrack(insertedRow);
-        nextPosSec = 0;
-        nextIsPlaying = true;
-        recordPlayedExternalId(roomId, currentTrack.externalId);
+          const insertedRow = db
+            .prepare("SELECT * FROM music_room_tracks WHERE id = ?")
+            .get(autoTrackId);
+          currentTrack = rowToTrack(insertedRow);
+          nextPosSec = 0;
+          nextIsPlaying = true;
+          recordPlayedExternalId(roomId, currentTrack.externalId);
+        }
       } finally {
         roomAutoplayInFlight.delete(roomId);
       }
@@ -968,12 +978,16 @@ export async function executeMusicQueueMutation(params: {
     };
   }
 
+  const invalid = op === "LOAD_PLAYLIST"
+    ? !Array.isArray(params.tracks) || !params.tracks.length || params.tracks.some(t => !t?.title || !t.externalId || !isAudioTrack(t))
+    : ["ADD", "PLAY_NOW", "PLAY_NEXT"].includes(op) && !isAudioTrack(params.track);
+  if (invalid) return { ok: false, status: 400, error: "Choose an audio track or a direct HTTPS audio link." };
+
   if (op === "PLAY_NEXT" && params.track?.title && params.track?.externalId) {
-    const trackSource: MusicTrackSource =
-      params.track.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
+    const trackSource: MusicTrackSource = "DIRECT_AUDIO";
     const currentTrack = parseTrackJson(room.current_track_json);
     const existingQueue = db
-      .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC")
+      .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC")
       .all(roomId) as any[];
 
     if (!currentTrack || existingQueue.length === 0) {
@@ -1069,7 +1083,7 @@ export async function executeMusicQueueMutation(params: {
       if (!t.title || !t.externalId) continue;
       baseOrder += 10;
       const trackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
-      const trackSource: MusicTrackSource = t.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
+      const trackSource: MusicTrackSource = "DIRECT_AUDIO";
       const genreLabel = inferGenreLabel(t.title, t.artist, t.album, t.genre);
 
       db.prepare(
@@ -1111,11 +1125,10 @@ export async function executeMusicQueueMutation(params: {
       ).run(JSON.stringify(firstInsertedTrack), nowMs, roomId);
     }
   } else if ((op === "ADD" || op === "PLAY_NOW") && params.track?.title && params.track?.externalId) {
-    const trackSource: MusicTrackSource =
-      params.track.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
+    const trackSource: MusicTrackSource = "DIRECT_AUDIO";
 
     const existingQueue = db
-      .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC")
+      .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC")
       .all(roomId) as any[];
 
     let insertedTrack: MusicTrackPayload | null = null;
@@ -1196,7 +1209,7 @@ export async function executeMusicQueueMutation(params: {
 
     const remaining = db
       .prepare(
-        "SELECT * FROM music_room_tracks WHERE room_id = ? AND id != ? ORDER BY sort_order ASC, created_at ASC",
+        "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' AND id != ? ORDER BY sort_order ASC, created_at ASC",
       )
       .all(roomId, params.trackId) as any[];
     db.prepare("DELETE FROM music_room_tracks WHERE room_id = ? AND id = ?").run(
@@ -1240,7 +1253,7 @@ export async function executeMusicQueueMutation(params: {
     try {
       const queueRows = db
         .prepare(
-          "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
+          "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
         )
         .all(roomId) as any[];
       const currentTrack = parseTrackJson(room.current_track_json);
@@ -1274,6 +1287,7 @@ export async function executeMusicQueueMutation(params: {
         }
 
         const resolution = await resolveNextAutoplayTrack(currentTrack, excludeIds);
+        if (!resolution) return {ok:false,status:503,error:"No other audio tracks are available right now."};
         const resolved = resolution.track;
         const genreLabel = inferGenreLabel(
           resolved.title,

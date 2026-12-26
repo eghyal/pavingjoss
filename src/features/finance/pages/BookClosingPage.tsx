@@ -15,7 +15,6 @@ import {
   Users,
   Paperclip,
   Search,
-  ClipboardCheck,
   FileCheck2,
   AlertTriangle,
 } from "lucide-react";
@@ -851,24 +850,18 @@ export default function BookClosing() {
             title="Required Items"
             value={`${ws.checklist_summary.required_verified} / ${ws.checklist_summary.required_total}`}
             subtitle={`${ws.checklist_summary.completion_pct}% verified · ${ws.checklist_summary.required_pending} pending`}
-            variant={ws.checklist_summary.all_required_satisfied ? "success" : "warning"}
-            icon={ClipboardCheck}
           />
 
           <StatCard
             title="Payroll Bridge"
             value={formatIDR(prq?.total_net || 0)}
             subtitle={`PRq ${prq?.prq_status || "NONE"} · PDV ${prq?.payroll_status || "NONE"}`}
-            variant={prq?.is_reconciled ? "success" : "warning"}
-            icon={Users}
           />
 
           <StatCard
             title={`Trial Balance (${periodKey})`}
             value={formatIDR(tbSummary?.period_debit || 0)}
             subtitle={tbSummary?.is_balanced ? "Balanced" : "Variance detected"}
-            variant={tbSummary?.is_balanced ? "info" : "danger"}
-            icon={Scale}
           />
 
           <StatCard
@@ -879,8 +872,6 @@ export default function BookClosing() {
                 ? `${win.days_remaining}d left (15–24)`
                 : `Next: ${win?.next_window_label || "-"}`
             }
-            variant={win?.is_open ? "warning" : "default"}
-            icon={CalendarClock}
           />
         </div>
       )}

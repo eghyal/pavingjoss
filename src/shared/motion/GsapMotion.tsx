@@ -173,7 +173,7 @@ export const ParallaxLayer: React.FC<ParallaxLayerProps> = ({
         mm.revert();
       };
     },
-    { scope: layerRef, dependencies: [speed, scrollerElement] },
+    { scope: layerRef, dependencies: [speed, scrollerElement], revertOnUpdate: true },
   );
 
   return (
@@ -306,7 +306,7 @@ export function useStaggerBatch(
 
     let pendingBatch: HTMLElement[] = [];
     let batchRafId: number | null = null;
-    const activeTweens: gsap.core.Tween[] = [];
+    const activeTweens = new Set<gsap.core.Tween>();
 
     const flushBatch = () => {
       batchRafId = null;
@@ -323,7 +323,9 @@ export function useStaggerBatch(
         overwrite: "auto",
         clearProps: "transform,opacity,visibility",
       });
-      activeTweens.push(tween);
+      activeTweens.add(tween);
+      tween.eventCallback("onComplete", () => { activeTweens.delete(tween); });
+      tween.eventCallback("onInterrupt", () => { activeTweens.delete(tween); });
     };
 
     const unobservers = unrevealed.map((el) =>
@@ -348,6 +350,8 @@ export function useStaggerBatch(
         window.cancelAnimationFrame(batchRafId);
       }
       activeTweens.forEach((tw) => tw.kill());
+      // A dependency change can interrupt a reveal after the card was marked visible.
+      gsap.set(unrevealed, { clearProps: "transform,opacity,visibility" });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollerElement, selector, y, duration, stagger, ...deps]);

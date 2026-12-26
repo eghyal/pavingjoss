@@ -83,6 +83,8 @@ let isDeltaPulling = false;
 
 export const STRICT_ERP_SYNC_RLS_SQL = `
 ALTER TABLE public.erp_sync_records ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.erp_sync_records FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.erp_sync_records TO service_role;
 
 DROP POLICY IF EXISTS "Allow ERP sync access on erp_sync_records" ON public.erp_sync_records;
 DROP POLICY IF EXISTS "Allow read access on erp_sync_records" ON public.erp_sync_records;
@@ -151,8 +153,6 @@ CREATE INDEX IF NOT EXISTS idx_erp_sync_payload_gin
 
 -- 3. Enable Row Level Security (RLS) & Strict Production Policies
 ALTER TABLE public.todos ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.erp_sync_records ENABLE ROW LEVEL SECURITY;
-
 DROP POLICY IF EXISTS "Allow public read/write on todos for ERP client" ON public.todos;
 CREATE POLICY "Allow public read/write on todos for ERP client"
   ON public.todos
@@ -161,21 +161,7 @@ CREATE POLICY "Allow public read/write on todos for ERP client"
   USING (true)
   WITH CHECK (true);
 
--- HARDENED: Revoke anon/authenticated access on public.erp_sync_records; restrict exclusively to service_role
-DROP POLICY IF EXISTS "Allow ERP sync access on erp_sync_records" ON public.erp_sync_records;
-DROP POLICY IF EXISTS "Allow read access on erp_sync_records" ON public.erp_sync_records;
-DROP POLICY IF EXISTS "Allow write access on erp_sync_records" ON public.erp_sync_records;
-DROP POLICY IF EXISTS "Strict service_role access on erp_sync_records" ON public.erp_sync_records;
-
-CREATE POLICY "Strict service_role access on erp_sync_records"
-  ON public.erp_sync_records
-  FOR ALL
-  TO service_role
-  USING (true)
-  WITH CHECK (true);
-
--- 4. Notify Supabase PostgREST to reload schema cache immediately
-NOTIFY pgrst, 'reload schema';
+${STRICT_ERP_SYNC_RLS_SQL}
 `;
 
 /**
@@ -1131,7 +1117,7 @@ export async function getSupabaseServerStatus() {
     const pgInfo = getPgEngineInfo();
 
     return {
-      connected: true,
+      connected: erpSyncReady || todosReady,
       architecture:
         "ENTERPRISE HYBRID (PostgreSQL Primary SSOT + SQLite WAL Secondary Cache)",
       latencyMs,

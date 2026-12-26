@@ -96,7 +96,7 @@ export function ProductCard({
 
         {/* Hover Quick View Indicator */}
         <div className="absolute inset-0 bg-[#1c1917]/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-          <span className="px-3.5 py-2 rounded-lg bg-white text-stone-900 text-xs font-semibold shadow-sm border border-stone-200 flex items-center gap-1.5 translate-y-1.5 group-hover:translate-y-0 transition-transform">
+          <span className="px-3.5 py-2 rounded-full bg-stone-900/90 text-white text-xs font-semibold shadow-sm border border-white/30 flex items-center gap-1.5 translate-y-1.5 group-hover:translate-y-0 transition-transform">
             <Eye className="w-3.5 h-3.5 text-stone-700" />
             <span>View Specifications</span>
           </span>

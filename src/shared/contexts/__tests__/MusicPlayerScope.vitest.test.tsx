@@ -1,13 +1,17 @@
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isErpOrHrisMusicScope,
   isPublicMusicExcludedPath,
+  type MusicTrack,
 } from "@/features/workspace/components/music/musicTypes";
+import {
+  MUSIC_VOLUME_STORAGE_KEY,
+} from "@/features/workspace/components/music/musicEngineUtils";
 import { GlobalMusicMiniBar } from "@/features/workspace/components/music/GlobalMusicMiniBar";
-import { MusicPlayerProvider } from "@/shared/contexts/MusicPlayerContext";
+import { MusicPlayerProvider, useMusicPlayer } from "@/shared/contexts/MusicPlayerContext";
 
 const mockAuthUser = { username: "hr_admin", role: "HR", name: "HR Admin" };
 const mockShowToast = vi.fn();
@@ -40,6 +44,15 @@ vi.mock("@/utils/api", () => ({
   apiFetch: (...args: any[]) => mockApiFetch(...args),
 }));
 
+function DashboardDock() {
+  const { setHubMounted } = useMusicPlayer();
+  const [open, setOpen] = React.useState(false);
+  return <>
+    <button onClick={() => setOpen(!open)}>toggle-hub</button>
+    {open && <div data-testid="dashboard-dock" ref={(node) => setHubMounted(Boolean(node))} />}
+  </>;
+}
+
 const NavHarness: React.FC = () => {
   const navigate = useNavigate();
   return (
@@ -61,9 +74,20 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
   const audioPlayMock = vi.fn().mockResolvedValue(undefined);
   const audioPauseMock = vi.fn();
   const originalAudio = globalThis.Audio;
+  let currentTrack: MusicTrack;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.removeItem(MUSIC_VOLUME_STORAGE_KEY);
+    currentTrack = {
+      id: "trk-1",
+      trackSource: "DIRECT_AUDIO",
+      externalId: "ext-1",
+      title: "Office Chill",
+      artist: "ERP Radio",
+      durationSec: 180,
+      streamUrl: "https://example.com/audio.mp3",
+    };
     class MockAudio {
       preload = "auto";
       src = "";
@@ -78,7 +102,7 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
       });
       play = () => {
         this.paused = false;
-        return audioPlayMock();
+        return audioPlayMock(this.volume);
       };
       pause = () => {
         this.paused = true;
@@ -129,15 +153,7 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
               hostUsername: "hr_admin",
               hasPassword: false,
               autoplayEnabled: true,
-              currentTrack: {
-                id: "trk-1",
-                trackSource: "DIRECT_AUDIO",
-                externalId: "ext-1",
-                title: "Office Chill",
-                artist: "ERP Radio",
-                durationSec: 180,
-                streamUrl: "https://example.com/audio.mp3",
-              },
+              currentTrack,
               isPlaying: true,
               playbackPositionSec: 5,
               playbackUpdatedAtMs: Date.now(),
@@ -215,8 +231,24 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("region", { name: "Global music mini-bar" })).toBeTruthy();
-      expect(audioPlayMock).toHaveBeenCalled();
+      expect(audioPlayMock).toHaveBeenCalledWith(0.7);
     });
+
+    const handle = screen.getByRole("button", { name: "Move music player" });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    const bar = screen.getByRole("region", { name: "Global music mini-bar" });
+    expect(bar.style.left).toBe("16px");
+    handle.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(handle, { isPrimary: true, pointerId: 5, button: 0, clientX: 20, clientY: 12 });
+    fireEvent.pointerMove(handle, { pointerId: 5, clientX: 100, clientY: 102 });
+    expect(bar.style.left).toBe("80px");
+    expect(bar.style.top).toBe("90px");
+    fireEvent.pointerMove(handle, { pointerId: 5, clientX: -40, clientY: -60 });
+    expect(bar.style.left).toBe("8px");
+    expect(bar.style.top).toBe("8px");
+    fireEvent.lostPointerCapture(handle);
+    fireEvent.pointerMove(handle, { pointerId: 5, clientX: 100, clientY: 102 });
+    expect(bar.style.left).toBe("8px");
 
     const pauseCountBeforeLeave = audioPauseMock.mock.calls.length;
     await act(async () => {
@@ -235,5 +267,57 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
     await waitFor(() => {
       expect(screen.getByRole("region", { name: "Global music mini-bar" })).toBeTruthy();
     });
+  });
+
+  it("starts a muted saved volume at zero and keeps manual audio recovery available", async () => {
+    localStorage.setItem(MUSIC_VOLUME_STORAGE_KEY, "0");
+    audioPlayMock.mockRejectedValueOnce(new DOMException("Click required", "NotAllowedError"));
+    render(
+      <MemoryRouter initialEntries={["/erp"]}>
+        <MusicPlayerProvider>
+          <GlobalMusicMiniBar />
+        </MusicPlayerProvider>
+      </MemoryRouter>,
+    );
+
+    const enableAudio = await screen.findByRole("button", { name: "Enable audio" });
+    expect(audioPlayMock).toHaveBeenCalledWith(0);
+    await act(async () => enableAudio.click());
+    expect(audioPlayMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Enable audio" })).toBeNull();
+  });
+
+  it("keeps one audio element across dashboard, mini player and background changes", async () => {
+    render(<MemoryRouter initialEntries={["/erp"]}>
+      <MusicPlayerProvider>
+        <DashboardDock />
+        <GlobalMusicMiniBar />
+      </MusicPlayerProvider>
+    </MemoryRouter>);
+    await screen.findByRole("link", { name: "Open dashboard" });
+    const plays = audioPlayMock.mock.calls.length;
+    const pauses = audioPauseMock.mock.calls.length;
+    fireEvent.click(screen.getByText("toggle-hub"));
+    expect(screen.queryByRole("region", { name: "Global music mini-bar" })).toBeNull();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      fireEvent.click(screen.getByText("toggle-hub"));
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(audioPauseMock).toHaveBeenCalledTimes(pauses);
+      expect(audioPlayMock).toHaveBeenCalledTimes(plays);
+      expect(document.querySelector("video,iframe")).toBeNull();
+    } finally { hidden.mockRestore(); }
+  });
+
+  it("never embeds a video or sends its URL to the audio engine", async () => {
+    currentTrack = { ...currentTrack, trackSource: "YOUTUBE", externalId: "M7lc1UVf-VE" };
+    render(<MemoryRouter initialEntries={["/erp"]}>
+      <MusicPlayerProvider><GlobalMusicMiniBar /></MusicPlayerProvider>
+    </MemoryRouter>);
+    await screen.findByRole("link", { name: "Open dashboard" });
+    expect(document.querySelector("video,iframe")).toBeNull();
+    expect(audioPlayMock).not.toHaveBeenCalled();
   });
 });

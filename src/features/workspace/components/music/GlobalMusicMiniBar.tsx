@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import { useMiniPlayerPosition } from "./useMiniPlayerPosition";
+import { Link, useLocation } from "react-router-dom";
 import {
+  GripHorizontal,
   Play,
   Pause,
   SkipForward,
@@ -26,11 +28,13 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
   const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
 
   const {
+    hubMounted,
     activeRoom,
     isHost,
     muted,
     volume,
     autoplayBlocked,
+    playbackError,
     duckedForCall,
     miniBarDismissed,
     togglePlayPause,
@@ -43,6 +47,7 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
   } = useMusicPlayer();
 
   const track = activeRoom?.currentTrack || null;
+  const directAudioError = track?.trackSource === "DIRECT_AUDIO" && playbackError;
   const [artworkError, setArtworkError] = useState(false);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef<HTMLSpanElement | null>(null);
@@ -57,9 +62,11 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
     inErpOrHrisScope &&
     !activeSession &&
     !miniBarDismissed &&
-    normalizedPath !== "/overview" &&
+    !hubMounted &&
     track,
   );
+
+  const { panel, handle } = useMiniPlayerPosition(isVisible);
 
   useEffect(() => {
     if (!isVisible || !track) return;
@@ -111,14 +118,15 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
     };
   }, [isVisible, track, subscribeProgress, getProgressSnapshot]);
 
-  // Hide on unauthenticated views, public storefront routes, Overview (where Music Hub lives), active meetings, or after explicit Stop & Close
+  // Hide on unauthenticated views, public storefront routes, an open dashboard hub, active meetings, or after explicit Stop & Close
   if (!isVisible || !track) return null;
 
   return (
     <div
+      ref={panel}
       role="region"
       aria-label="Global music mini-bar"
-      className="fixed bottom-4 right-4 z-[65] w-[calc(100vw-2rem)] sm:w-[356px] bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-stone-800 rounded-xl shadow-lg overflow-hidden"
+      className="fixed bottom-4 right-4 z-[65] w-[min(356px,calc(100vw-2rem))] bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-stone-800 rounded-xl shadow-lg overflow-hidden"
     >
       {/* Top 2px hairline progress track */}
       <div className="h-1 w-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
@@ -129,7 +137,21 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
         />
       </div>
 
-      <div className="px-3 py-2 flex items-center gap-2.5">
+      <div className="flex items-center gap-2 px-3">
+        <button
+          type="button"
+          {...handle}
+          aria-label="Move music player"
+          title="Drag or use the arrow keys"
+          className="flex min-h-8 flex-1 touch-none cursor-grab items-center gap-2 select-none text-xs font-semibold text-stone-500 active:cursor-grabbing dark:text-stone-300"
+        >
+          <GripHorizontal size={18} /> Music Hub
+        </button>
+        <Link to="/erp#music" className="py-2 text-xs font-semibold hover:underline">
+          Open dashboard
+        </Link>
+      </div>
+      <div className="px-3 pb-2 flex flex-wrap items-center gap-2.5">
         {track.artworkUrl && !artworkError ? (
           <img
             src={track.artworkUrl}
@@ -144,7 +166,7 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
           </div>
         )}
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[118px] flex-1">
           <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
             {track.title}
           </p>
@@ -172,14 +194,14 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {autoplayBlocked && activeRoom?.isPlaying && (
+        <div className="ml-auto flex items-center gap-1 flex-wrap">
+          {track.trackSource === "DIRECT_AUDIO" && (autoplayBlocked || directAudioError) && activeRoom?.isPlaying && (
             <button
               type="button"
               onClick={resumeBlockedAudio}
               className="h-7 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
             >
-              Sync
+              {directAudioError ? "Retry audio" : "Enable audio"}
             </button>
           )}
 
@@ -273,6 +295,11 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
           </button>
         </div>
       </div>
+      {directAudioError && (
+        <p role="status" className="px-3 pb-2 text-xs text-rose-700 dark:text-rose-300">
+          {directAudioError}
+        </p>
+      )}
     </div>
   );
 });

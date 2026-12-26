@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Zap,
-  AlertTriangle,
-  Users,
   CheckCircle2,
   XCircle,
   ClipboardCheck,
@@ -15,7 +13,6 @@ import {
   ExternalLink,
   Coins,
   Search,
-  Wallet,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/shared/contexts/AuthContext";
@@ -621,7 +618,6 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               <span className="text-[11px] font-semibold text-stone-500">
                 Payroll OPEX (6101)
               </span>
-              <Users className="w-3.5 h-3.5 text-stone-400" />
             </div>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(summary.payroll_opex || 0)}
@@ -638,7 +634,6 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               <span className="text-[11px] font-semibold text-stone-500">
                 Utilities &amp; Logistics
               </span>
-              <Zap className="w-3.5 h-3.5 text-stone-400" />
             </div>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(utilitiesAndFleetTotal)}
@@ -653,7 +648,6 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               <span className="text-[11px] font-semibold text-stone-500">
                 Plant, R&amp;D &amp; Unexpected
               </span>
-              <AlertTriangle className="w-3.5 h-3.5 text-stone-400" />
             </div>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(plantAndGeneralTotal)}
@@ -668,7 +662,6 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               <span className="text-[11px] font-semibold text-stone-500">
                 Period Realized ({periodKey})
               </span>
-              <Wallet className="w-3.5 h-3.5 text-emerald-600" />
             </div>
             <div className="text-base font-bold font-mono tabular-nums text-emerald-700 my-1.5">
               {formatIDR(summary.total_approved_opex || 0)}

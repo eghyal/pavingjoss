@@ -229,6 +229,8 @@ function buildOrnamentSvgDataUrl(params: {
               <rect x="1774" y="22" width="76" height="76" rx="12" />
             </g>`;
 
+  const escapeText = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 120" width="1920" height="120">
     <defs>
       <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -241,8 +243,8 @@ function buildOrnamentSvgDataUrl(params: {
     <line x1="0" y1="4" x2="1920" y2="4" stroke="${gold}" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="12 6" />
     <line x1="0" y1="116" x2="1920" y2="116" stroke="${gold}" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="12 6" />
     ${patternMarkup}
-    <text x="960" y="54" text-anchor="middle" fill="#ffffff" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="26" letter-spacing="2">${title}</text>
-    <text x="960" y="86" text-anchor="middle" fill="${gold}" font-family="Plus Jakarta Sans, monospace" font-weight="700" font-size="15" letter-spacing="3">${subtitle}</text>
+    <text x="960" y="54" text-anchor="middle" fill="#ffffff" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="26" letter-spacing="2">${escapeText(title)}</text>
+    <text x="960" y="86" text-anchor="middle" fill="${gold}" font-family="Plus Jakarta Sans, monospace" font-weight="700" font-size="15" letter-spacing="3">${escapeText(subtitle)}</text>
   </svg>`;
 
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -566,11 +568,18 @@ export const DEFAULT_SHOP_CMS: ShopCmsConfig = {
   ],
 };
 
+// Older bundled banners contained raw ampersands in SVG text. Only upgrade
+// exact matches so uploaded artwork and custom data URLs remain untouched.
+const legacyOrnaments = new Map(ANNUAL_EVENT_PRESETS.map(({ ornament_svg_data_url: url }) =>
+  [url.replaceAll("%26amp%3B", "%26"), url] as const,
+));
+
 export function mergePublicCms(raw?: Partial<PublicCmsConfig> | null): PublicCmsConfig {
   if (!raw || typeof raw !== "object") return DEFAULT_PUBLIC_CMS;
   return {
     ...DEFAULT_PUBLIC_CMS,
     ...raw,
+    event_ornament_url: legacyOrnaments.get(raw.event_ornament_url ?? "") ?? raw.event_ornament_url ?? "",
     stats:
       Array.isArray(raw.stats) && raw.stats.length > 0
         ? raw.stats
@@ -624,12 +633,16 @@ export function mergeShopCms(raw?: Partial<ShopCmsConfig> | null): ShopCmsConfig
  * Evaluates whether the Annual Event ornament banner and dynamic scene palette
  * should be active based on the master toggle, ornament URL presence, and optional date window.
  */
-export function isAnnualEventActive(cms?: Partial<PublicCmsConfig> | null): boolean {
-  if (!cms || !cms.event_enabled) return false;
-  if (!cms.event_ornament_url || !cms.event_ornament_url.trim()) return false;
-
-  const now = new Date();
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+export function isAnnualEventActive(cms?: Partial<PublicCmsConfig> | null, now = new Date()): boolean {
+  if (!cms?.event_enabled || typeof cms.event_ornament_url !== "string" || !cms.event_ornament_url.trim()) return false;
+  // The factory schedule uses WIB, including the entire end date.
+  const todayIso = new Date(now.getTime() + 7 * 3600000).toISOString().slice(0, 10);
+  if ([cms.event_start_date, cms.event_end_date].some(date => {
+    if (!date) return false;
+    if (typeof date !== "string") return true;
+    const parsed = Date.parse(date);
+    return !Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== date;
+  })) return false;
 
   if (cms.event_start_date && cms.event_start_date.trim() !== "") {
     if (todayIso < cms.event_start_date.trim()) return false;
@@ -671,7 +684,9 @@ function rgbToHex(r: number, g: number, b: number): string {
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const clean = (hex || "").trim().replace(/^#/, "");
+  if (typeof hex !== "string") return null;
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]+$/i.test(clean)) return null;
   if (clean.length === 3) {
     const r = parseInt(clean[0] + clean[0], 16);
     const g = parseInt(clean[1] + clean[1], 16);
@@ -687,6 +702,38 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
     return { r, g, b };
   }
   return null;
+}
+
+function luminance(hex: string) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return NaN;
+  const [red, green, blue] = [rgb.r, rgb.g, rgb.b].map(value => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+// Preserve the editor's colors when they keep the white headings and pale CTAs legible.
+export function resolveEventPalette(cms: PublicCmsConfig) {
+  const palette = harmonizeScenePalette({
+    primary: cms.event_primary_color,
+    secondary: cms.event_secondary_color,
+  });
+  const custom = {
+    primary: cms.event_primary_color,
+    secondary: cms.event_secondary_color,
+    surfaceTint: cms.event_surface_tint,
+    badgeText: cms.event_badge_text_color,
+  };
+  for (const key of ["primary", "secondary", "surfaceTint", "badgeText"] as const) {
+    const color = custom[key];
+    if (!/^#[0-9a-f]{6}$/i.test(color)) continue;
+    if (key === "surfaceTint" ? luminance(color) >= 0.8 : luminance(color) <= 0.135) {
+      palette[key] = color;
+    }
+  }
+  return palette;
 }
 
 function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {

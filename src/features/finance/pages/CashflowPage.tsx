@@ -4,7 +4,7 @@ import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/shared/contexts/AuthContext";
 import { useToast } from "@/shared/contexts/ToastContext";
 import { formatIDR } from "@/utils/format";
-import { RefreshCw, TrendingUp, Landmark, Flame, Clock } from "lucide-react";
+import { RefreshCw, TrendingUp } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { StatCard } from "@/shared/ui/StatCard";
 import {
@@ -93,24 +93,18 @@ export default function CashflowForecasting() {
           label="Current Cash & Bank"
           value={formatIDR(data?.starting_cash || 0)}
           subtitle="Account 1101 starting liquidity"
-          icon={<Landmark />}
-          variant="emerald"
           isLoading={isLoading}
         />
         <StatCard
           label="Weekly Burn Rate"
           value={formatIDR(data?.burn_rate_weekly || 0)}
           subtitle="Avg PO & payroll obligations"
-          icon={<Flame />}
-          variant="amber"
           isLoading={isLoading}
         />
         <StatCard
           label="Cash Runway"
           value={data?.runway_weeks ? `${data.runway_weeks} Weeks` : "-"}
           subtitle="Estimated liquidity coverage"
-          icon={<Clock />}
-          variant="default"
           isLoading={isLoading}
         />
       </div>

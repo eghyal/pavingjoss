@@ -9,8 +9,7 @@ import React, {
 } from "react";
 import Lenis, { type ScrollToOptions } from "lenis";
 import {
-  gsap,
-  ScrollTrigger,
+  prefersReducedMotion,
   cleanupScrollerTriggers,
   requestScrollTriggerRefresh,
 } from "@/utils/gsapSetup";
@@ -33,7 +32,7 @@ const defaultScrollTo = (
   if (typeof target === "number") {
     window.scrollTo({
       top: target,
-      behavior: options?.immediate ? "auto" : "smooth",
+      behavior: options?.immediate || prefersReducedMotion() ? "auto" : "smooth",
     });
     return;
   }
@@ -42,7 +41,7 @@ const defaultScrollTo = (
       ? (document.querySelector(target) as HTMLElement | null)
       : target;
   el?.scrollIntoView({
-    behavior: options?.immediate ? "auto" : "smooth",
+    behavior: options?.immediate || prefersReducedMotion() ? "auto" : "smooth",
     block: "start",
   });
 };
@@ -69,142 +68,42 @@ function shouldPreventLenis(node: HTMLElement): boolean {
   );
 }
 
-let activeScrollTickers = 0;
-let lastScrollEventAt = 0;
+let activeScrollers = 0;
 const scrollSettledListeners = new Set<() => void>();
 
-/**
- * Returns true while any Lenis ticker is animating or within 180ms of a scroll event.
- * Non-reactive helper so polling hooks can defer work during active scrolling without re-renders.
- */
 export function isAnyLenisScrolling(): boolean {
-  if (activeScrollTickers > 0) return true;
-  if (typeof Date !== "undefined" && Date.now() - lastScrollEventAt < 180) {
-    return true;
-  }
-  return false;
+  return activeScrollers > 0;
 }
 
-/**
- * Invokes callback once active Lenis scroll animation settles.
- */
 export function subscribeLenisScrollSettled(cb: () => void): () => void {
   scrollSettledListeners.add(cb);
+  return () => { scrollSettledListeners.delete(cb); };
+}
+
+// Lenis schedules frames on demand, including for nested scrollers. ScrollTrigger
+// reads the same native scroll positions. Only polling needs an idle signal.
+function trackScrollActivity(target: HTMLElement | Window) {
+  let timer: number | undefined;
+  const settle = () => {
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    timer = undefined;
+    activeScrollers--;
+    if (activeScrollers === 0) {
+      scrollSettledListeners.forEach((callback) => {
+        try { callback(); } catch (error) { console.error(error); }
+      });
+    }
+  };
+  const onScroll = () => {
+    if (timer === undefined) activeScrollers++;
+    else window.clearTimeout(timer);
+    timer = window.setTimeout(settle, 180);
+  };
+  target.addEventListener("scroll", onScroll, { passive: true, capture: true });
   return () => {
-    scrollSettledListeners.delete(cb);
-  };
-}
-
-function notifyScrollSettledIfIdle() {
-  if (activeScrollTickers > 0 || scrollSettledListeners.size === 0) return;
-  scrollSettledListeners.forEach((cb) => {
-    try {
-      cb();
-    } catch {
-      // ignore subscriber errors
-    }
-  });
-}
-
-/**
- * Connects Lenis to gsap.ticker ONLY while actively scrolling/animating or touching,
- * detaching automatically once idle and pausing cleanly on hidden browser tabs.
- * Prevents perpetual 60-120Hz CPU/GPU wakeups when the viewport is stationary.
- */
-function bindDemandSyncedLenisTicker(
-  lenis: Lenis,
-  scrollEventsTarget: HTMLElement | Window,
-) {
-  let tickerAttached = false;
-  let needsTimeSync = true;
-  let idleFrames = 0;
-
-  const onTicker = (time: number) => {
-    if (typeof document !== "undefined" && document.hidden) {
-      detachTicker();
-      return;
-    }
-
-    const timeMs = time * 1000;
-    if (needsTimeSync) {
-      lenis.time = timeMs - 1000 / 60;
-      needsTimeSync = false;
-    }
-
-    lenis.raf(timeMs);
-
-    const isSettled =
-      !lenis.isScrolling &&
-      !lenis.isTouching &&
-      Math.abs(lenis.targetScroll - lenis.animatedScroll) < 0.15;
-
-    if (isSettled) {
-      idleFrames += 1;
-      if (idleFrames >= 10) {
-        detachTicker();
-      }
-    } else {
-      idleFrames = 0;
-    }
-  };
-
-  const attachTicker = () => {
-    if (typeof document !== "undefined" && document.hidden) return;
-    idleFrames = 0;
-    lastScrollEventAt = Date.now();
-    if (!tickerAttached) {
-      needsTimeSync = true;
-      tickerAttached = true;
-      activeScrollTickers += 1;
-      gsap.ticker.add(onTicker);
-    }
-  };
-
-  const detachTicker = () => {
-    if (!tickerAttached) return;
-    tickerAttached = false;
-    activeScrollTickers = Math.max(0, activeScrollTickers - 1);
-    gsap.ticker.remove(onTicker);
-    if (activeScrollTickers === 0) {
-      notifyScrollSettledIfIdle();
-    }
-  };
-
-  const onLenisScroll = () => {
-    lastScrollEventAt = Date.now();
-    if (ScrollTrigger.getAll().length > 0) {
-      ScrollTrigger.update();
-    }
-  };
-
-  const onVirtualScroll = () => {
-    attachTicker();
-  };
-
-  const onNativeScroll = () => {
-    attachTicker();
-  };
-
-  const onVisibilityChange = () => {
-    if (typeof document !== "undefined" && document.hidden) {
-      detachTicker();
-    }
-  };
-
-  const unsubScroll = lenis.on("scroll", onLenisScroll);
-  const unsubVirtual = lenis.on("virtual-scroll", onVirtualScroll);
-  scrollEventsTarget.addEventListener("scroll", onNativeScroll, { passive: true });
-  document.addEventListener("visibilitychange", onVisibilityChange);
-
-  return {
-    wake: attachTicker,
-    destroy: () => {
-      detachTicker();
-      unsubScroll();
-      unsubVirtual();
-      scrollEventsTarget.removeEventListener("scroll", onNativeScroll);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    },
+    target.removeEventListener("scroll", onScroll, true);
+    settle();
   };
 }
 
@@ -225,21 +124,19 @@ export function LenisRootProvider({
 }: LenisRootProviderProps) {
   const [lenisInstance, setLenisInstance] = useState<Lenis | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
-  const wakeTickerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!active || typeof window === "undefined") {
       setLenisInstance(null);
       lenisRef.current = null;
-      wakeTickerRef.current = null;
       return;
     }
 
     const lenis = new Lenis({
       lerp: 0.1,
       smoothWheel: true,
-      syncTouch: true,
-      autoRaf: false,
+      syncTouch: false,
+      autoRaf: true,
       allowNestedScroll: true,
       respectReducedMotion: true,
       stopInertiaOnNavigate: true,
@@ -249,14 +146,12 @@ export function LenisRootProvider({
     lenisRef.current = lenis;
     setLenisInstance(lenis);
 
-    const tickerBinding = bindDemandSyncedLenisTicker(lenis, window);
-    wakeTickerRef.current = tickerBinding.wake;
+    const stopTracking = trackScrollActivity(window);
 
     requestScrollTriggerRefresh(80);
 
     return () => {
-      wakeTickerRef.current = null;
-      tickerBinding.destroy();
+      stopTracking();
       lenis.destroy();
       lenisRef.current = null;
       setLenisInstance(null);
@@ -277,7 +172,6 @@ export function LenisRootProvider({
   const scrollTo = useCallback(
     (target: string | number | HTMLElement, options?: Partial<ScrollToOptions>) => {
       if (lenisRef.current) {
-        wakeTickerRef.current?.();
         lenisRef.current.scrollTo(target, {
           offset: 0,
           ...options,
@@ -320,7 +214,7 @@ interface ScopedLenisProviderProps {
 }
 
 /**
- * Container-scoped Lenis + GSAP ScrollTrigger.scrollerProxy provider for ERP & HRIS <main> viewports.
+ * Container-scoped Lenis provider for ERP & HRIS <main> viewports.
  */
 export function ScopedLenisProvider({
   wrapperRef,
@@ -332,7 +226,6 @@ export function ScopedLenisProvider({
   const [lenisInstance, setLenisInstance] = useState<Lenis | null>(null);
   const [scrollerEl, setScrollerEl] = useState<HTMLElement | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
-  const wakeTickerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const wrapperEl = wrapperRef.current;
@@ -340,7 +233,6 @@ export function ScopedLenisProvider({
       setLenisInstance(null);
       setScrollerEl(null);
       lenisRef.current = null;
-      wakeTickerRef.current = null;
       return;
     }
 
@@ -355,8 +247,8 @@ export function ScopedLenisProvider({
       eventsTarget: wrapperEl,
       lerp: 0.1,
       smoothWheel: true,
-      syncTouch: true,
-      autoRaf: false,
+      syncTouch: false,
+      autoRaf: true,
       allowNestedScroll: true,
       respectReducedMotion: true,
       prevent: shouldPreventLenis,
@@ -366,27 +258,12 @@ export function ScopedLenisProvider({
     setLenisInstance(lenis);
     setScrollerEl(wrapperEl);
 
-    ScrollTrigger.scrollerProxy(wrapperEl, {
-      scrollTop(value?: number) {
-        if (arguments.length && typeof value === "number") {
-          lenis.scrollTo(value, { immediate: true });
-        }
-        return lenis.scroll ?? wrapperEl.scrollTop;
-      },
-      getBoundingClientRect() {
-        return wrapperEl.getBoundingClientRect();
-      },
-      pinType: "transform",
-    });
-
-    const tickerBinding = bindDemandSyncedLenisTicker(lenis, wrapperEl);
-    wakeTickerRef.current = tickerBinding.wake;
+    const stopTracking = trackScrollActivity(wrapperEl);
 
     requestScrollTriggerRefresh(80);
 
     return () => {
-      wakeTickerRef.current = null;
-      tickerBinding.destroy();
+      stopTracking();
       cleanupScrollerTriggers(wrapperEl);
       lenis.destroy();
       lenisRef.current = null;
@@ -411,7 +288,6 @@ export function ScopedLenisProvider({
   const scrollTo = useCallback(
     (target: string | number | HTMLElement, options?: Partial<ScrollToOptions>) => {
       if (lenisRef.current) {
-        wakeTickerRef.current?.();
         lenisRef.current.scrollTo(target, {
           offset: 0,
           ...options,
@@ -420,7 +296,7 @@ export function ScopedLenisProvider({
         if (typeof target === "number") {
           wrapperRef.current.scrollTo({
             top: target,
-            behavior: options?.immediate ? "auto" : "smooth",
+            behavior: options?.immediate || prefersReducedMotion() ? "auto" : "smooth",
           });
         } else {
           defaultScrollTo(target, options);

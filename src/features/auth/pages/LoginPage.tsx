@@ -229,12 +229,15 @@ export default function Login() {
             )}
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
-                {isRegistering ? "Username" : "Employee ID"}
+              <label htmlFor="auth-username" className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
+                Username
               </label>
               <Input
                 icon={<User className="w-4 h-4" />}
                 type="text"
+                id="auth-username"
+                autoComplete="username"
+                autoCapitalize="none"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder={
@@ -245,13 +248,15 @@ export default function Login() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
-                {isRegistering ? "Password" : "Secure Passcode"}
+              <label htmlFor="auth-password" className="text-xs font-semibold text-stone-500 uppercase tracking-wider">
+                Password
               </label>
               <div className="relative">
                 <Input
                   icon={<Lock className="w-4 h-4" />}
                   type={showPassword ? "text" : "password"}
+                  id="auth-password"
+                  autoComplete={isRegistering ? "new-password" : "current-password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"

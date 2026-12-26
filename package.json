@@ -30,6 +30,7 @@
     "google-auth-library": "^11.4.1",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
+    "lottie-web": "^5.13.0",
     "multer": "^2.5.0",
     "node-mailjet": "^6.0.11",
     "papaparse": "^5.7.2",
@@ -38,8 +39,11 @@
     "pg": "^8.22.0",
     "pngjs": "^5.0.0",
     "qrcode": "^1.5.4",
+    "rough-notation": "^0.5.1",
     "socket.io": "^4.8.3",
+    "three": "^0.160.1",
     "tsx": "^4.21.0",
+    "vanta": "^0.5.24",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -63,6 +67,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.160.0",
     "@vitejs/plugin-react": "^5.0.4",
     "@xyflow/react": "^12.11.0",
     "clsx": "^2.1.1",

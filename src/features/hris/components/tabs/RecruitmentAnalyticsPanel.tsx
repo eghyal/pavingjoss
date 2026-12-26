@@ -1,11 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   BarChart3,
-  Clock,
-  AlertTriangle,
   Users,
-  Sparkles,
-  TrendingUp,
   Share2,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
@@ -63,7 +59,6 @@ export const RecruitmentAnalyticsPanel: React.FC<RecruitmentAnalyticsPanelProps>
         <div className="hris-glass-card p-5 rounded-[26px] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold text-[#646876]">
             <span>Avg Time-to-Hire</span>
-            <Clock className="w-4 h-4 text-[#F25730]" />
           </div>
           <div className="text-2xl font-black text-[#121318] font-mono tabular-nums">
             {s.avgTimeToHireDays || 0} Days
@@ -76,7 +71,6 @@ export const RecruitmentAnalyticsPanel: React.FC<RecruitmentAnalyticsPanelProps>
         <div className="hris-glass-card p-5 rounded-[26px] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold text-[#646876]">
             <span>Hire Conversion Rate</span>
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl font-black text-emerald-700 font-mono tabular-nums">
             {s.overallConversionPct || 0}%
@@ -89,9 +83,6 @@ export const RecruitmentAnalyticsPanel: React.FC<RecruitmentAnalyticsPanelProps>
         <div className="hris-glass-card p-5 rounded-[26px] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold text-[#646876]">
             <span>Stage SLA Breaches</span>
-            <AlertTriangle
-              className={`w-4 h-4 ${(s.slaBreaches || 0) > 0 ? "text-rose-600" : "text-emerald-600"}`}
-            />
           </div>
           <div
             className={`text-2xl font-black font-mono tabular-nums ${
@@ -108,7 +99,6 @@ export const RecruitmentAnalyticsPanel: React.FC<RecruitmentAnalyticsPanelProps>
         <div className="hris-glass-card p-5 rounded-[26px] space-y-1.5">
           <div className="flex items-center justify-between text-xs font-bold text-[#646876]">
             <span>Silver-Medalist Pool</span>
-            <Sparkles className="w-4 h-4 text-sky-600" />
           </div>
           <div className="text-2xl font-black text-sky-700 font-mono tabular-nums">
             {s.talentPoolCount || 0}

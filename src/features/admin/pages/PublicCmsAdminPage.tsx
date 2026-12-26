@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Globe,
   Save,
@@ -29,14 +29,12 @@ import {
   AnnualEventPreset,
   DEFAULT_PUBLIC_CMS,
   extractScenePaletteFromImage,
-  harmonizeScenePalette,
-  isAnnualEventActive,
   mergePublicCms,
   PublicCmsConfig,
   PublicExpertItem,
   PublicPortfolioItem,
 } from "@/constants/cmsDefaults";
-import { invalidatePublicFooterCache } from "@/shared/layouts/PublicLayout";
+import { invalidatePublicFooterCache, usePublicScene } from "@/shared/layouts/PublicLayout";
 import { PageHeader } from "@/shared/components/PageHeader";
 import {
   Button,
@@ -146,22 +144,7 @@ export default function PublicCmsAdmin() {
     try {
       const res = await apiFetch("/api/cms/public");
       if (res.ok && res.data && typeof res.data === "object") {
-        let merged = mergePublicCms(res.data);
-        if (merged.event_scene_auto_theme && merged.event_ornament_url) {
-          try {
-            const extracted = await extractScenePaletteFromImage(merged.event_ornament_url);
-            setDetectedDimensions({ width: extracted.width, height: extracted.height });
-            merged = {
-              ...merged,
-              event_primary_color: extracted.primary,
-              event_secondary_color: extracted.secondary,
-              event_surface_tint: extracted.surfaceTint,
-              event_badge_text_color: extracted.badgeText,
-            };
-          } catch {
-            // ignore
-          }
-        }
+        const merged = mergePublicCms(res.data);
         setCms(merged);
       } else {
         setCms(DEFAULT_PUBLIC_CMS);
@@ -178,27 +161,17 @@ export default function PublicCmsAdmin() {
   }, []);
 
   const handleSave = async () => {
+    if (cms.event_enabled && !cms.event_ornament_url?.trim()) {
+      showToast("Choose an event template or upload an ornament before enabling the event.", "error");
+      return;
+    }
+    if (cms.event_enabled && cms.event_start_date && cms.event_end_date && cms.event_start_date > cms.event_end_date) {
+      showToast("End date must be on or after the start date.", "error");
+      return;
+    }
     setSaving(true);
     try {
-      const harmonizedColors = harmonizeScenePalette({
-        primary: cms.event_primary_color,
-        secondary: cms.event_secondary_color,
-        surfaceTint: cms.event_surface_tint,
-        badgeText: cms.event_badge_text_color,
-      });
-      const payloadToSave: PublicCmsConfig = cms.event_scene_auto_theme
-        ? {
-            ...cms,
-            event_primary_color: harmonizedColors.primary,
-            event_secondary_color: harmonizedColors.secondary,
-            event_surface_tint: harmonizedColors.surfaceTint,
-            event_badge_text_color: harmonizedColors.badgeText,
-          }
-        : cms;
-
-      setCms(payloadToSave);
-      // Optimistically broadcast immediately (< 5ms) so all open Public, Shop & Careers tabs update right away
-      invalidatePublicFooterCache(payloadToSave);
+      const payloadToSave = cms;
       const res = await apiFetch(
         "/api/cms/public",
         {
@@ -440,35 +413,9 @@ export default function PublicCmsAdmin() {
     }));
   }, []);
 
-  const eventCurrentlyActive = useMemo(() => isAnnualEventActive(cms), [cms]);
-  const harmonizedPreview = useMemo(
-    () =>
-      eventCurrentlyActive && cms.event_scene_auto_theme
-        ? harmonizeScenePalette({
-            primary: cms.event_primary_color || "#047857",
-            secondary: cms.event_secondary_color || "#b45309",
-            surfaceTint: cms.event_surface_tint || "#ecfdf5",
-            badgeText: cms.event_badge_text_color || "#065f46",
-          })
-        : {
-            primary: "#b02524",
-            secondary: "#8e1d1c",
-            surfaceTint: "#fff1f2",
-            badgeText: "#8e1d1c",
-          },
-    [
-      eventCurrentlyActive,
-      cms.event_scene_auto_theme,
-      cms.event_primary_color,
-      cms.event_secondary_color,
-      cms.event_surface_tint,
-      cms.event_badge_text_color,
-    ],
-  );
+  const { eventActive: eventCurrentlyActive, palette: harmonizedPreview } = usePublicScene(cms);
   const previewPrimaryColor = harmonizedPreview.primary;
-  const previewSecondaryColor = harmonizedPreview.secondary;
   const previewSurfaceTint = harmonizedPreview.surfaceTint;
-  const previewBadgeText = harmonizedPreview.badgeText;
 
   return (
     <div className="space-y-6 pb-16">
@@ -528,7 +475,7 @@ export default function PublicCmsAdmin() {
             id: "event",
             label: "Annual Event & Scene",
             icon: <Palette className="w-3.5 h-3.5" />,
-            badge: eventCurrentlyActive ? "LIVE" : undefined,
+            badge: eventCurrentlyActive ? "ACTIVE" : undefined,
           },
           {
             id: "hero",
@@ -763,7 +710,7 @@ export default function PublicCmsAdmin() {
                       />
                       <Input
                         type="date"
-                        label="Auto-Start Date (Optional)"
+                        label="Auto-Start Date (WIB, optional)"
                         value={cms.event_start_date || ""}
                         onChange={(e) =>
                           setCms({ ...cms, event_start_date: e.target.value })
@@ -771,7 +718,7 @@ export default function PublicCmsAdmin() {
                       />
                       <Input
                         type="date"
-                        label="Auto-End Date (Optional)"
+                        label="Auto-End Date (WIB, inclusive)"
                         value={cms.event_end_date || ""}
                         onChange={(e) =>
                           setCms({ ...cms, event_end_date: e.target.value })
@@ -1140,7 +1087,7 @@ export default function PublicCmsAdmin() {
                           Synchronize Public, Careers &amp; Shop Palette with Uploaded Ornament
                         </div>
                         <div className="text-[11px] text-stone-500 mt-0.5">
-                          Automatically adapts primary buttons, hero gradients, active navigation links, and badges across all 3 external pages to match the uploaded ornament scene.
+                          Apply the event palette to Home, Careers and Shop during the scheduled dates (WIB). Turn off to show the ornament with Paving Joss red. Low-contrast colors are adjusted in the preview and on the published pages.
                         </div>
                       </div>
                       <input
@@ -1812,14 +1759,7 @@ export default function PublicCmsAdmin() {
           </div>
 
           {/* RIGHT COLUMN: LIVE INTERACTIVE PREVIEW (5 COLS) */}
-          <PublicCmsLivePreview
-            cms={cms}
-            eventCurrentlyActive={eventCurrentlyActive}
-            previewPrimaryColor={previewPrimaryColor}
-            previewSecondaryColor={previewSecondaryColor}
-            previewSurfaceTint={previewSurfaceTint}
-            previewBadgeText={previewBadgeText}
-          />
+          <PublicCmsLivePreview cms={cms} />
         </div>
       )}
     </div>

@@ -5,11 +5,9 @@ import {
   Plus,
   RefreshCw,
   Workflow,
-  Wrench,
   QrCode,
   Pencil,
   Trash2,
-  CheckCircle2,
   AlertTriangle,
   XCircle,
   Zap,
@@ -274,29 +272,21 @@ export default function MachineFleet() {
           label="Total Fleet Units"
           value={stats.total}
           subtitle="Active equipment in plant"
-          icon={<Cog className="w-5 h-5" />}
-          variant="default"
         />
         <StatCard
           label="Active & Ready"
           value={stats.active}
           subtitle="Available for production"
-          icon={<CheckCircle2 className="w-5 h-5 text-emerald-600" />}
-          variant="success"
         />
         <StatCard
           label="In Maintenance"
           value={stats.maintenance}
           subtitle={stats.offline > 0 ? `${stats.offline} offline / decommissioned` : "Preventive check or repairs"}
-          icon={<Wrench className="w-5 h-5 text-amber-600" />}
-          variant="warning"
         />
         <StatCard
           label="Cumulative Capacity"
           value={`${stats.totalCap.toLocaleString()} u/h`}
           subtitle="Total rated equipment throughput"
-          icon={<Zap className="w-5 h-5 text-amber-600" />}
-          variant="indigo"
         />
       </div>
 

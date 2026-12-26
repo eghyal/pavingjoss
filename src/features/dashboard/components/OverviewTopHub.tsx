@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useLocation } from "react-router-dom";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { ChevronUp } from "lucide-react";
 import { useTheme } from "@/shared/contexts/ThemeContext";
@@ -41,6 +42,13 @@ export const OverviewTopHub = React.memo(function OverviewTopHub() {
     },
     [setPasswordPromptRoom],
   );
+
+  const location = useLocation();
+  useEffect(() => {
+    if (location.hash !== "#music") return;
+    setStage("EXPANDED");
+    anchorRef.current?.scrollIntoView?.({ block: "start" });
+  }, [location.key, location.hash, setStage]);
 
   const handleRequestExpand = useCallback(() => setStage("EXPANDED"), [setStage]);
   const handleHide = useCallback(() => setStage("HIDDEN"), [setStage]);
