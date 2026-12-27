@@ -23,6 +23,7 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
   const name = cms.event_name?.trim();
   const label = name || "Paving Joss";
   const repeat = !template && cms.event_ornament_fit === "repeat-x";
+  const hasImage = !failed && !template;
   const fit = template ? "template" : repeat ? "repeat-x" : "contain";
 
   return (
@@ -65,11 +66,17 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
           </div>
         )}
       </div>
-      {!failed && !template && !repeat && (
-        <>
-          <div className="event-edge" aria-hidden="true">
-            <img src={url} alt="" />
+      {hasImage && (
+        <div className="event-edge" aria-hidden="true">
+          <div className={repeat ? "event-repeat" : "event-artwork"}>
+            {Array.from({ length: repeat ? tiles : 1 }, (_, index) => (
+              <img key={index} className="event-image" src={url} alt="" draggable={false} />
+            ))}
           </div>
+        </div>
+      )}
+      {hasImage && !repeat && (
+        <>
           <button
             type="button"
             className="event-enlarge"
@@ -81,8 +88,9 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
               dialog.querySelector("section")?.scrollTo(0, 0);
             }}
           >
-            <span>Perbesar banner</span>
-            <Maximize2 size={14} aria-hidden="true" />
+            <span>
+              Perbesar banner <Maximize2 size={13} aria-hidden="true" />
+            </span>
           </button>
           <dialog ref={viewer} className="event-viewer" aria-label={label} data-lenis-prevent="">
             <div>

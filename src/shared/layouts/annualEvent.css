@@ -2,7 +2,7 @@
    Admin previews use the width of their own column, never the window. */
 [data-public-event] {
   --ornament-height: 12.5vw;
-  --event-edge: clamp(10px, 1vw, 18px);
+  --event-edge: clamp(20px, 2.25vw, 44px);
 }
 [data-public-event]:has(.event-edge) {
   --ornament-height: calc(12.5vw + var(--event-edge));
@@ -12,8 +12,8 @@
   transition-property: none;
 }
 @media (max-width: 800px) {
-  [data-public-event]:has(.event-edge) {
-    --ornament-height: calc(12.5vw + 44px);
+  [data-public-event] {
+    --event-edge: 44px;
   }
   [data-public-event]:has(.event-copy, .event-caption) {
     --ornament-height: max(86px, 12.5vw);
@@ -23,7 +23,7 @@
   position: relative;
   container-type: inline-size;
   color: white;
-  background: var(--brand-nav, #b50909);
+  background: var(--event-nav-color, var(--brand-nav, #b50909));
   isolation: isolate;
 }
 .event-ornament {
@@ -33,7 +33,19 @@
   width: 100%;
   aspect-ratio: 8 / 1;
   text-align: center;
-  background: linear-gradient(180deg, var(--brand-strip, #a90808), var(--brand-nav, #b50909) 90%);
+  background: linear-gradient(
+    180deg,
+    var(--brand-strip, #a90808),
+    var(--brand-nav, #b50909)
+  );
+}
+.event-ornament:is([data-fit="template"], [data-failed]) {
+  background: linear-gradient(
+    180deg,
+    var(--brand-strip, #a90808) 0%,
+    var(--brand-nav, #b50909) 63%,
+    var(--event-nav-color, var(--brand-nav, #b50909)) 100%
+  );
 }
 .event-artwork,
 .event-repeat,
@@ -87,43 +99,57 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-/* Extend the bottom edge into the page colour outside the 8:1 canvas. */
+/* Stretch a narrow strip from the lower edge so banner text cannot read
+   as a second image. The gradient also blends transparent margins. */
 .event-edge {
-  height: var(--event-edge, 12px);
+  height: var(--event-edge, 24px);
   overflow: hidden;
   position: relative;
-  mask-image: linear-gradient(black, transparent);
+  pointer-events: none;
+  background: linear-gradient(
+    var(--brand-nav, #b50909),
+    var(--event-nav-color, var(--brand-nav, #b50909))
+  );
 }
-.event-edge img {
-  position: absolute;
-  top: 0;
-  width: 100%;
+.event-edge > :is(.event-artwork, .event-repeat) {
   height: 12.5cqw;
-  object-fit: contain;
-  transform: scaleY(-1);
-  filter: blur(4px);
+  top: 50cqw;
+  transform-origin: top;
+  transform: scaleY(-4);
+}
+.event-edge .event-image {
+  filter: blur(2px);
+}
+.event-edge::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: var(--event-nav-color, var(--brand-nav, #b50909));
+  mask-image: linear-gradient(transparent 0%, rgb(0 0 0 / 30%) 24%, black 100%);
 }
 .event-enlarge {
   display: none;
 }
 @container (max-width: 800px) {
+  .event-edge {
+    min-height: 44px;
+  }
   .event-ornament[data-fit="template"],
   .event-ornament[data-failed] {
     min-height: 86px;
     padding-block: 12px;
   }
-  .event-copy span,
-  .event-edge {
+  .event-copy span {
     display: none;
   }
   .event-enlarge {
     display: flex;
+    position: absolute;
+    inset: auto 0 0;
     width: 100%;
-    min-height: 44px;
-    padding: 6px 18px;
+    height: 44px;
     align-items: center;
     justify-content: center;
-    gap: 10px;
     font-size: 13px;
     line-height: 1.35;
     font-weight: 700;
@@ -131,11 +157,13 @@
     color: white;
     background: transparent;
   }
-  .event-enlarge::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    cursor: zoom-in;
+  .event-enlarge span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    background: #211815;
+    padding: 4px 9px;
   }
   .event-enlarge svg {
     flex: none;
@@ -189,6 +217,12 @@ html:has(.event-viewer[open]) {
   outline: 2px solid white;
   outline-offset: -3px;
 }
+.event-frame .event-enlarge:focus-visible {
+  outline: none;
+}
+.event-enlarge:focus-visible span {
+  box-shadow: 0 0 0 2px white, 0 0 0 4px #211815;
+}
 @media (prefers-reduced-motion: no-preference) {
   .public-route .event-frame {
     view-transition-name: annual-event;
@@ -197,4 +231,12 @@ html:has(.event-viewer[open]) {
     animation-duration: 0.46s;
     animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
+}
+
+/* The compact Shop navigation uses the catalog's light surface. */
+[data-public-event].shop-mobile-experience:has(.event-frame) {
+  --event-nav-color: #fff;
+}
+[data-public-event].shop-mobile-experience:has(.event-frame) .shop-mobile-header {
+  background: var(--event-nav-color);
 }

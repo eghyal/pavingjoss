@@ -108,7 +108,6 @@ export default function Shop() {
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 767px)").matches);
-  const [failedPromo, setFailedPromo] = useState<string | null>(null);
   const [bundlesOpen, setBundlesOpen] = useState(false);
   const [tab, setTab] = useState<ShopMobileTab>("HOME");
   useEffect(() => {
@@ -766,11 +765,12 @@ export default function Shop() {
   return (
     <div
       {...sceneProps}
-      className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased"
+      className={`min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased ${mobile ? "shop-mobile-experience" : ""}`}
     >
       {/* Unified Light-Gray ASCII Marquee Top Bar + Annual Event Ornament Banner & Scene Theme */}
       {catalogVisible && (
         <PublicTopExperience
+          hideAnnouncement={mobile}
           landing
           cmsOverride={publicCms}
           extraAnnouncementText={
@@ -918,39 +918,6 @@ export default function Shop() {
       {catalogVisible && (
         <main className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 flex-1 w-full pb-28 md:pb-12">
           {/* Campaign Promo Banner (CMS Controlled & Harmonized with Scene Palette) */}
-          {mobile && shopCms.promo_banner_enabled && !searchQuery.trim() && !savedOnly && (
-            <button
-              onClick={() => handleOpenRfqModal(null)}
-              aria-label={shopCms.promo_cta_text || "Ajukan penawaran"}
-              className="relative block w-full overflow-hidden rounded-[20px] text-left mb-4 bg-linear-to-br from-[#801d35] to-[#b02524] text-white"
-            >
-              {shopCms.promo_mobile_image_url &&
-              failedPromo !== shopCms.promo_mobile_image_url &&
-              /^(https:\/\/|\/(?!\/))/i.test(shopCms.promo_mobile_image_url) ? (
-                <img
-                  onError={() => setFailedPromo(shopCms.promo_mobile_image_url ?? null)}
-                  className="aspect-[2.6] object-contain w-full"
-                  alt={shopCms.promo_title}
-                  src={shopCms.promo_mobile_image_url}
-                />
-              ) : (
-                <div className="flex flex-col justify-center gap-2 aspect-video w-full pl-5 pr-[39%] py-4">
-                  <img
-                    className="absolute h-full w-[54%] -right-7 object-contain"
-                    src="/images/paving-single-640.webp"
-                    alt=""
-                  />
-                  <span className="truncate text-[10px] font-bold tracking-wider">
-                    {shopCms.promo_badge}
-                  </span>
-                  <strong className="text-xl leading-tight tracking-tight font-black">
-                    {shopCms.promo_title}
-                  </strong>
-                  <span className="text-xs font-bold">{shopCms.promo_cta_text} →</span>
-                </div>
-              )}
-            </button>
-          )}
           {!mobile && shopCms.promo_banner_enabled && (
             <div
               className={`mb-6 sm:mb-8 rounded-2xl bg-gradient-to-r ${promoBannerThemeClasses} p-5 sm:p-7 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5`}
@@ -996,89 +963,99 @@ export default function Shop() {
           )}
 
           {/* Curated Project Bundles Section (CMS Controlled) */}
-          {shopCms.show_bundles && Array.isArray(shopCms.bundles) && shopCms.bundles.length > 0 && (
-            <section className="mb-3 md:mb-10">
-              {mobile && (
-                <button
-                  type="button"
-                  className="flex items-center justify-between text-left text-sm font-bold min-h-11 w-full"
-                  aria-expanded={bundlesOpen}
-                  onClick={() => setBundlesOpen(!bundlesOpen)}
-                >
-                  {shopCms.bundles_section_title}
-                  <ChevronDown className={bundlesOpen ? "rotate-180" : ""} size={16} />
-                </button>
-              )}
-              <div hidden={mobile && !bundlesOpen}>
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
-                  <div>
-                    <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
-                      <Package className="w-5 h-5 text-[#b02524]" />
-                      <span>{shopCms.bundles_section_title}</span>
-                    </h2>
-                    <p className="text-xs text-stone-500 mt-0.5">
-                      {shopCms.bundles_section_subtitle}
-                    </p>
+          {(!mobile || (!searchQuery.trim() && !savedOnly)) &&
+            shopCms.show_bundles &&
+            Array.isArray(shopCms.bundles) &&
+            shopCms.bundles.length > 0 && (
+              <section className="mb-3 md:mb-10">
+                {mobile && (
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 justify-between text-left text-sm font-bold min-h-11 w-full rounded-xl border border-stone-200 bg-white px-3"
+                    aria-controls="shop-bundles"
+                    aria-expanded={bundlesOpen}
+                    onClick={() => setBundlesOpen(!bundlesOpen)}
+                  >
+                    Paket bundling ({shopCms.bundles.length})
+                    <ChevronDown
+                      aria-hidden
+                      className={`motion-safe:transition-transform ${bundlesOpen ? "rotate-180" : ""}`}
+                      size={16}
+                    />
+                  </button>
+                )}
+                <div id="shop-bundles" hidden={mobile && !bundlesOpen} className="pt-3 md:pt-0">
+                  <div className="hidden md:flex md:flex-row md:items-end justify-between gap-2 mb-4">
+                    <div>
+                      <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
+                        <Package className="w-5 h-5 text-[#b02524]" />
+                        <span>{shopCms.bundles_section_title}</span>
+                      </h2>
+                      <p className="text-xs text-stone-500 mt-0.5">
+                        {shopCms.bundles_section_subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={bundlesGridRef}
+                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                  >
+                    {shopCms.bundles.map((bundle, idx) => (
+                      <div
+                        key={bundle.id || idx}
+                        data-gsap-card
+                        className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-stone-500 font-semibold">
+                              {bundle.area_coverage}
+                            </span>
+                            {bundle.saving_badge && (
+                              <span className="text-emerald-700 font-extrabold">
+                                {bundle.saving_badge}
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="text-base font-black text-stone-900 leading-snug">
+                            {bundle.name}
+                          </h3>
+
+                          <p className="text-xs font-semibold text-[#b02524]">
+                            {bundle.target_use}
+                          </p>
+
+                          <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
+                            {bundle.items_summary}
+                          </p>
+                        </div>
+
+                        <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold uppercase text-stone-600 block">
+                              Estimasi Harga Paket
+                            </span>
+                            <span className="text-base font-black text-stone-900 font-mono tabular-nums">
+                              {formatIDR(bundle.bundle_price)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectBundleForRfq(bundle)}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                          >
+                            <span>Pesan Paket</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-
-                <div
-                  ref={bundlesGridRef}
-                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-                >
-                  {shopCms.bundles.map((bundle, idx) => (
-                    <div
-                      key={bundle.id || idx}
-                      data-gsap-card
-                      className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-stone-500 font-semibold">
-                            {bundle.area_coverage}
-                          </span>
-                          {bundle.saving_badge && (
-                            <span className="text-emerald-700 font-extrabold">
-                              {bundle.saving_badge}
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="text-base font-black text-stone-900 leading-snug">
-                          {bundle.name}
-                        </h3>
-
-                        <p className="text-xs font-semibold text-[#b02524]">{bundle.target_use}</p>
-
-                        <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
-                          {bundle.items_summary}
-                        </p>
-                      </div>
-
-                      <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <span className="text-xs font-bold uppercase text-stone-600 block">
-                            Estimasi Harga Paket
-                          </span>
-                          <span className="text-base font-black text-stone-900 font-mono tabular-nums">
-                            {formatIDR(bundle.bundle_price)}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectBundleForRfq(bundle)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                        >
-                          <span>Pesan Paket</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          )}
+              </section>
+            )}
           {/* Controls Bar: Categories & Sorting */}
           <div className="shop-catalog-filters flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
             {/* Category Chips with smooth touch swipe */}
@@ -1297,7 +1274,7 @@ export default function Shop() {
                 </button>
               </div>
 
-              <div className="mt-8 pt-6 border-t border-stone-100 flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-stone-400">
+              <div className="mt-8 pt-6 border-t border-stone-100 hidden md:flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-stone-400">
                 <span>✓ Standar Mutu SNI &amp; Teruji</span>
                 <span>•</span>
                 <span>✓ Custom Dimensi &amp; CAD</span>
@@ -1339,7 +1316,7 @@ export default function Shop() {
           )}
 
           {/* Delivery Fleet Guide, Quality Guarantees & FAQ Section (CMS Controlled) */}
-          {shopCms.show_info_sections && (
+          {!mobile && shopCms.show_info_sections && (
             <section
               ref={infoSectionsRef}
               className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10"

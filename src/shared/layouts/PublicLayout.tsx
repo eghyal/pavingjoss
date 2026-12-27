@@ -143,10 +143,12 @@ export function PublicTopExperience({
   cmsOverride,
   landing = false,
   extraAnnouncementText,
+  hideAnnouncement = false,
   previewMode = false,
 }: {
   cmsOverride?: Partial<PublicCmsConfig> | null;
   extraAnnouncementText?: string;
+  hideAnnouncement?: boolean;
   previewMode?: boolean;
   landing?: boolean;
 }) {
@@ -254,7 +256,7 @@ export function PublicTopExperience({
       `}</style>
 
       {/* 1. TOP ANNOUNCEMENT BAR (Mineral Stone Strip, Crisp Mono Event Tag & Readable Ticker) */}
-      {cms.announcement_enabled && combinedAnnouncementText && (
+      {!hideAnnouncement && cms.announcement_enabled && combinedAnnouncementText && (
         <div
           className={cn("py-2 px-3 sm:px-6 overflow-hidden relative z-20", landing ? "paving-landing-ticker" : "border-b border-stone-200/80 text-stone-800")}
           style={{

@@ -47,7 +47,7 @@ export function ShopHeader({
 
   if (mobile)
     return (
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-colors">
+      <header className="shop-mobile-header sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-colors">
         {/* Compact Mobile Single-Row Header: [← Kembali] [Cari...] [🛍️ Cart] */}
         <div className="md:hidden w-full max-w-full min-w-0 overflow-hidden px-3 h-[60px] flex items-center gap-2">
           <button

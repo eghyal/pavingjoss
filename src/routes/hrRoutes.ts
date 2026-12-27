@@ -1,3 +1,4 @@
+import { mergeShopCms } from "../constants/cmsDefaults.ts";
 import { hrAttendanceRouter } from "./attendanceRoutes.ts";
 import bcrypt from "bcrypt";
 import { Router } from "express";
@@ -768,11 +769,12 @@ export const hrRouter = Router();
         const existingCms = db
           .prepare("SELECT content_json FROM cms_settings WHERE page = ?")
           .get(pageKey) as any;
-        if (existingCms && existingCms.content_json) {
-          res.json(JSON.parse(existingCms.content_json));
-        } else {
-          res.json({});
+        const content = existingCms?.content_json ? JSON.parse(existingCms.content_json) : {};
+        if (pageKey === "shop" && req.query.view === "bundles") {
+          const { show_bundles, bundles } = mergeShopCms(content);
+          return res.json({ show_bundles, bundles: show_bundles ? bundles : [] });
         }
+        res.json(content);
       } catch (e: any) {
         console.error("Failed to fetch CMS data:", e);
         res.status(500).json({ error: "Failed to fetch CMS data" });
