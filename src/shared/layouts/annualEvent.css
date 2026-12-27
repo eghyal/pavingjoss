@@ -87,13 +87,9 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-/* Amber stands out against dark event palettes. The charcoal edge
-   keeps the line distinct against light artwork and the mobile shop header. */
 .event-divider {
-  box-sizing: border-box;
   height: var(--event-divider-size);
-  background: #ffc857;
-  border-bottom: 2px solid #211815;
+  background: #101827;
 }
 .event-enlarge {
   display: none;
