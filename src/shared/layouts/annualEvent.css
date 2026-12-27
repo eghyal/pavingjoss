@@ -1,22 +1,23 @@
 /* Keep space for the artwork even while the CMS asset is decoding.
    Admin previews use the width of their own column, never the window. */
-[data-public-event] {
-  --ornament-height: 12.5vw;
-  --event-edge: clamp(56px, 5.5vw, 104px);
+[data-public-event],
+.event-frame {
+  --event-divider-size: clamp(7px, 0.65vw, 10px);
+  --event-zoom-height: 44px;
 }
-[data-public-event]:has(.event-edge) {
-  --ornament-height: calc(12.5vw + var(--event-edge));
+[data-public-event] {
+  --ornament-height: calc(12.5vw + var(--event-divider-size));
 }
 [data-public-event] :is(.paving-landing-header, .shop-brand-header) {
   /* Switch the header and hero palettes in the same frame. */
   transition-property: none;
 }
 @media (max-width: 800px) {
-  [data-public-event] {
-    --event-edge: 56px;
+  [data-public-event]:has(.event-enlarge) {
+    --ornament-height: calc(12.5vw + var(--event-divider-size) + var(--event-zoom-height));
   }
   [data-public-event]:has(.event-copy, .event-caption) {
-    --ornament-height: max(86px, 12.5vw);
+    --ornament-height: calc(max(86px, 12.5vw) + var(--event-divider-size));
   }
 }
 .event-frame {
@@ -33,19 +34,7 @@
   width: 100%;
   aspect-ratio: 8 / 1;
   text-align: center;
-  background: linear-gradient(
-    180deg,
-    var(--brand-strip, #a90808),
-    var(--brand-nav, #b50909)
-  );
-}
-.event-ornament:is([data-fit="template"], [data-failed]) {
-  background: linear-gradient(
-    180deg,
-    var(--brand-strip, #a90808) 0%,
-    var(--brand-nav, #b50909) 63%,
-    var(--event-nav-color, var(--brand-nav, #b50909)) 100%
-  );
+  background: var(--brand-strip, #a90808);
 }
 .event-artwork,
 .event-repeat,
@@ -71,10 +60,9 @@
   aspect-ratio: auto;
   flex: 0 1 auto;
 }
-/* Fade only our decorative background into the navigation. The artwork
-   supplied by an editor is always displayed at full opacity. */
+/* Keep the preset pattern subtle behind the event title. */
 .event-pattern {
-  mask-image: linear-gradient(transparent, black 23%, black 73%, transparent);
+  opacity: 0.8;
 }
 .event-copy,
 .event-caption {
@@ -99,51 +87,18 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-/* Stretch a narrow strip from the lower edge so banner text cannot read
-   as a second image. The gradient also blends transparent margins. */
-.event-edge {
-  isolation: isolate;
-  height: var(--event-edge, 24px);
-  overflow: hidden;
-  position: relative;
-  pointer-events: none;
-  background: linear-gradient(
-    var(--brand-nav, #b50909),
-    var(--event-nav-color, var(--brand-nav, #b50909))
-  );
-}
-.event-edge > :is(.event-artwork, .event-repeat) {
-  height: 12.5cqw;
-  top: 100cqw;
-  transform-origin: top;
-  transform: scaleY(-8);
-}
-/* Keep the first reflected pixels intact. Diffuse detail progressively
-   before easing into the actual navigation surface. */
-.event-edge::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  backdrop-filter: blur(10px);
-  mask-image: linear-gradient(transparent, black 48%);
-}
-.event-edge::after {
-  position: absolute;
-  inset: 0;
-  content: "";
-  background: var(--event-nav-color, var(--brand-nav, #b50909));
-  z-index: 2;
-  mask-image: linear-gradient(transparent, #00000009 10%, #00000025 22%,
-    #00000080 50%, #000000da 78%, #000000f6 90%, black);
+/* Amber stands out against dark event palettes. The charcoal edge
+   keeps the line distinct against light artwork and the mobile shop header. */
+.event-divider {
+  box-sizing: border-box;
+  height: var(--event-divider-size);
+  background: #ffc857;
+  border-bottom: 2px solid #211815;
 }
 .event-enlarge {
   display: none;
 }
 @container (max-width: 800px) {
-  .event-edge {
-    min-height: 44px;
-  }
   .event-ornament[data-fit="template"],
   .event-ornament[data-failed] {
     min-height: 86px;
@@ -154,10 +109,8 @@
   }
   .event-enlarge {
     display: flex;
-    position: absolute;
-    inset: auto 0 0;
     width: 100%;
-    height: 44px;
+    height: var(--event-zoom-height);
     align-items: center;
     justify-content: center;
     font-size: 13px;

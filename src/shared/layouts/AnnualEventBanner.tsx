@@ -66,15 +66,7 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
           </div>
         )}
       </div>
-      {hasImage && (
-        <div className="event-edge" aria-hidden="true">
-          <div className={repeat ? "event-repeat" : "event-artwork"}>
-            {Array.from({ length: repeat ? tiles : 1 }, (_, index) => (
-              <img key={index} className="event-image" src={url} alt="" draggable={false} />
-            ))}
-          </div>
-        </div>
-      )}
+      <div className="event-divider" aria-hidden="true" />
       {hasImage && !repeat && (
         <>
           <button
