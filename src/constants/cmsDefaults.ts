@@ -176,6 +176,9 @@ export interface AnnualEventPreset {
   ornament_svg_data_url: string;
 }
 
+const templates = new Map<string, {title:string; subtitle:string; pattern:string}>();
+export function eventTemplate(url:string){ return templates.get(url); }
+
 function buildOrnamentSvgDataUrl(params: {
   bgStart: string;
   bgEnd: string;
@@ -248,7 +251,12 @@ function buildOrnamentSvgDataUrl(params: {
     <text x="960" y="86" text-anchor="middle" fill="${gold}" font-family="Plus Jakarta Sans, monospace" font-weight="700" font-size="15" letter-spacing="3">${escapeText(subtitle)}</text>
   </svg>`;
 
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  const encode = (source:string) => `data:image/svg+xml;utf8,${encodeURIComponent(source)}`;
+  const url = encode(svg);
+  // Only our own SVG templates use responsive HTML text. Never parse uploaded markup.
+  const pattern = svg.replace(/<text .*?<\/text>/g, "").replace("<svg ", '<svg preserveAspectRatio="none" ');
+  templates.set(url,{title,subtitle,pattern:encode(pattern)});
+  return url;
 }
 
 export const ANNUAL_EVENT_PRESETS: AnnualEventPreset[] = [
@@ -356,7 +364,7 @@ export const DEFAULT_PUBLIC_CMS: PublicCmsConfig = {
   event_end_date: "",
   event_ornament_url: "",
   event_ornament_height: 84,
-  event_ornament_fit: "cover",
+  event_ornament_fit: "contain",
   event_ornament_pos_x: 50,
   event_ornament_pos_y: 50,
   event_scene_auto_theme: true,
@@ -580,7 +588,9 @@ export function mergePublicCms(raw?: Partial<PublicCmsConfig> | null): PublicCms
   return {
     ...DEFAULT_PUBLIC_CMS,
     ...raw,
-    event_ornament_url: legacyOrnaments.get(raw.event_ornament_url ?? "") ?? raw.event_ornament_url ?? "",
+    event_ornament_url: typeof raw.event_ornament_url === "string" ? legacyOrnaments.get(raw.event_ornament_url.trim()) ?? raw.event_ornament_url.trim() : "",
+    event_name: typeof raw.event_name === "string" ? raw.event_name.trim() : "",
+    event_ornament_fit: raw.event_ornament_fit === "cover" || raw.event_ornament_fit === "repeat-x" ? raw.event_ornament_fit : "contain",
     stats:
       Array.isArray(raw.stats) && raw.stats.length > 0
         ? raw.stats
@@ -730,9 +740,19 @@ export function resolveEventPalette(cms: PublicCmsConfig) {
   for (const key of ["primary", "secondary", "surfaceTint", "badgeText"] as const) {
     const color = custom[key];
     if (!/^#[0-9a-f]{6}$/i.test(color)) continue;
-    if (key === "surfaceTint" ? luminance(color) >= 0.8 : luminance(color) <= 0.135) {
+    if (key === "surfaceTint" ? luminance(color) >= 0.85 : luminance(color) <= 0.118) {
       palette[key] = color;
     }
+  }
+  // Darken fallback colors too. A fixed HSL lightness is not a contrast guarantee.
+  for (const key of ["primary", "secondary", "badgeText"] as const) {
+    let color = palette[key];
+    while (luminance(color) > 0.118) {
+      const rgb = hexToRgb(color);
+      if (!rgb) break;
+      color = rgbToHex(rgb.r * .94, rgb.g * .94, rgb.b * .94);
+    }
+    palette[key] = color;
   }
   return palette;
 }

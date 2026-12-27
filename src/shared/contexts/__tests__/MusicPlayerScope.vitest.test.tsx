@@ -7,9 +7,7 @@ import {
   isPublicMusicExcludedPath,
   type MusicTrack,
 } from "@/features/workspace/components/music/musicTypes";
-import {
-  MUSIC_VOLUME_STORAGE_KEY,
-} from "@/features/workspace/components/music/musicEngineUtils";
+import { MUSIC_VOLUME_STORAGE_KEY } from "@/features/workspace/components/music/musicEngineUtils";
 import { GlobalMusicMiniBar } from "@/features/workspace/components/music/GlobalMusicMiniBar";
 import { MusicPlayerProvider, useMusicPlayer } from "@/shared/contexts/MusicPlayerContext";
 
@@ -47,10 +45,12 @@ vi.mock("@/utils/api", () => ({
 function DashboardDock() {
   const { setHubMounted } = useMusicPlayer();
   const [open, setOpen] = React.useState(false);
-  return <>
-    <button onClick={() => setOpen(!open)}>toggle-hub</button>
-    {open && <div data-testid="dashboard-dock" ref={(node) => setHubMounted(Boolean(node))} />}
-  </>;
+  return (
+    <>
+      <button onClick={() => setOpen(!open)}>toggle-hub</button>
+      {open && <div data-testid="dashboard-dock" ref={(node) => setHubMounted(Boolean(node))} />}
+    </>
+  );
 }
 
 const NavHarness: React.FC = () => {
@@ -239,7 +239,13 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
     const bar = screen.getByRole("region", { name: "Global music mini-bar" });
     expect(bar.style.left).toBe("16px");
     handle.setPointerCapture = vi.fn();
-    fireEvent.pointerDown(handle, { isPrimary: true, pointerId: 5, button: 0, clientX: 20, clientY: 12 });
+    fireEvent.pointerDown(handle, {
+      isPrimary: true,
+      pointerId: 5,
+      button: 0,
+      clientX: 20,
+      clientY: 12,
+    });
     fireEvent.pointerMove(handle, { pointerId: 5, clientX: 100, clientY: 102 });
     expect(bar.style.left).toBe("80px");
     expect(bar.style.top).toBe("90px");
@@ -288,12 +294,14 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
   });
 
   it("keeps one audio element across dashboard, mini player and background changes", async () => {
-    render(<MemoryRouter initialEntries={["/erp"]}>
-      <MusicPlayerProvider>
-        <DashboardDock />
-        <GlobalMusicMiniBar />
-      </MusicPlayerProvider>
-    </MemoryRouter>);
+    render(
+      <MemoryRouter initialEntries={["/erp"]}>
+        <MusicPlayerProvider>
+          <DashboardDock />
+          <GlobalMusicMiniBar />
+        </MusicPlayerProvider>
+      </MemoryRouter>,
+    );
     await screen.findByRole("link", { name: "Open dashboard" });
     const plays = audioPlayMock.mock.calls.length;
     const pauses = audioPauseMock.mock.calls.length;
@@ -308,14 +316,20 @@ describe("Music Hub/Player ERP & HRIS scope", () => {
       expect(audioPauseMock).toHaveBeenCalledTimes(pauses);
       expect(audioPlayMock).toHaveBeenCalledTimes(plays);
       expect(document.querySelector("video,iframe")).toBeNull();
-    } finally { hidden.mockRestore(); }
+    } finally {
+      hidden.mockRestore();
+    }
   });
 
-  it("never embeds a video or sends its URL to the audio engine", async () => {
+  it("never embeds legacy video or sends its URL to the audio engine", async () => {
     currentTrack = { ...currentTrack, trackSource: "YOUTUBE", externalId: "M7lc1UVf-VE" };
-    render(<MemoryRouter initialEntries={["/erp"]}>
-      <MusicPlayerProvider><GlobalMusicMiniBar /></MusicPlayerProvider>
-    </MemoryRouter>);
+    render(
+      <MemoryRouter initialEntries={["/erp"]}>
+        <MusicPlayerProvider>
+          <GlobalMusicMiniBar />
+        </MusicPlayerProvider>
+      </MemoryRouter>,
+    );
     await screen.findByRole("link", { name: "Open dashboard" });
     expect(document.querySelector("video,iframe")).toBeNull();
     expect(audioPlayMock).not.toHaveBeenCalled();

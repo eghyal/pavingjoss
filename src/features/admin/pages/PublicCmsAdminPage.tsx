@@ -1,3 +1,5 @@
+import {AnnualEventBanner} from "@/shared/layouts/AnnualEventBanner";
+import {eventTemplate} from "@/constants/cmsDefaults";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Globe,
@@ -79,7 +81,7 @@ export default function PublicCmsAdmin() {
   } | null>(null);
 
   const handleOrnamentPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!cms.event_ornament_url || cms.event_ornament_fit !== "cover") return;
+    if (!cms.event_ornament_url || eventTemplate(cms.event_ornament_url) || cms.event_ornament_fit !== "cover") return;
     if (e.button !== 0) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -106,8 +108,13 @@ export default function PublicCmsAdmin() {
     // Direct physical manipulation:
     // Dragging cursor UP moves image up, revealing bottom -> Y coordinate increases towards 100%.
     // Dragging cursor DOWN moves image down, revealing top -> Y coordinate decreases towards 0%.
-    const rawX = dragStart.posX - (deltaX / rect.width) * 100;
-    const rawY = dragStart.posY - (deltaY / rect.height) * 100;
+    const image = ornamentContainerRef.current.querySelector("img");
+    if (!image?.naturalWidth || !image.naturalHeight) return;
+    const scale = Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+    const dx = scale * image.naturalWidth - rect.width;
+    const dy = scale * image.naturalHeight - rect.height;
+    const rawX = dragStart.posX - (dx > 1 ? 100 * deltaX / dx : 0);
+    const rawY = dragStart.posY - (dy > 1 ? 100 * deltaY / dy : 0);
 
     const nextX = Math.round(Math.max(0, Math.min(100, rawX)));
     const nextY = Math.round(Math.max(0, Math.min(100, rawY)));
@@ -161,6 +168,7 @@ export default function PublicCmsAdmin() {
   }, []);
 
   const handleSave = async () => {
+    if (extractingPalette || saving) return;
     if (cms.event_enabled && !cms.event_ornament_url?.trim()) {
       showToast("Choose an event template or upload an ornament before enabling the event.", "error");
       return;
@@ -206,82 +214,52 @@ export default function PublicCmsAdmin() {
     );
   };
 
+  // A later upload, template choice or removal supersedes pending image work.
+  const artworkVersion = useRef(0);
   const handleOrnamentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-
-    if (!file.type.startsWith("image/")) {
-      showToast("Please upload a valid image file (PNG, WebP, SVG, JPG).", "error");
+    if (!["image/png","image/webp","image/jpeg","image/svg+xml"].includes(file.type)) {
+      showToast("Use PNG, WebP, SVG or JPEG artwork.", "error");
       return;
     }
-
+    const version = ++artworkVersion.current;
     setExtractingPalette(true);
     try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const rawDataUrl = String(reader.result || "");
-        if (!rawDataUrl) {
-          setExtractingPalette(false);
-          return;
-        }
-
-        // Compress / normalize large raster uploads onto a max 1920px wide canvas so Cloud SSOT payload stays lightweight
-        let finalDataUrl = rawDataUrl;
-        try {
-          const paletteInfo = await extractScenePaletteFromImage(rawDataUrl);
-          setDetectedDimensions({
-            width: paletteInfo.width,
-            height: paletteInfo.height,
-          });
-
-          if (!file.type.includes("svg") && paletteInfo.width > 1920) {
-            const img = new Image();
-            await new Promise<void>((resolve) => {
-              img.onload = () => resolve();
-              img.onerror = () => resolve();
-              img.src = rawDataUrl;
-            });
-            const scale = 1920 / (img.naturalWidth || 1920);
-            const canvas = document.createElement("canvas");
-            canvas.width = 1920;
-            canvas.height = Math.max(60, Math.round((img.naturalHeight || 120) * scale));
-            const ctx = canvas.getContext("2d");
-            if (ctx) {
-              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              finalDataUrl = canvas.toDataURL("image/webp", 0.88);
-            }
-          }
-
-          setCms((prev) => ({
-            ...prev,
-            event_enabled: true,
-            event_ornament_url: finalDataUrl,
-            event_scene_auto_theme: true,
-            event_primary_color: paletteInfo.primary,
-            event_secondary_color: paletteInfo.secondary,
-            event_surface_tint: paletteInfo.surfaceTint,
-            event_badge_text_color: paletteInfo.badgeText,
-          }));
-
-          showToast(
-            `Ornament uploaded (${paletteInfo.width}×${paletteInfo.height}px) & scene color palette extracted automatically!`,
-            "success",
-          );
-        } catch {
-          setCms((prev) => ({
-            ...prev,
-            event_enabled: true,
-            event_ornament_url: finalDataUrl,
-          }));
-          showToast("Ornament banner uploaded successfully.", "success");
-        } finally {
-          setExtractingPalette(false);
-        }
-      };
-      reader.readAsDataURL(file);
+      let url = await new Promise<string>((resolve,reject)=>{
+        const reader = new FileReader();
+        reader.onerror = reader.onabort = () => reject(new Error("Read failed"));
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(file);
+      });
+      const palette = await extractScenePaletteFromImage(url);
+      if(version !== artworkVersion.current) return;
+      if(file.type !== "image/svg+xml" && Math.max(palette.width,palette.height)>1920){
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        const scale = 1920/Math.max(image.naturalWidth,image.naturalHeight);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
+        canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+        const ctx = canvas.getContext("2d");
+        if(!ctx) throw new Error("Image processing unavailable");
+        ctx.drawImage(image,0,0,canvas.width,canvas.height);
+        url = canvas.toDataURL("image/webp",.88);
+      }
+      if(version !== artworkVersion.current) return;
+      setDetectedDimensions({width:palette.width,height:palette.height});
+      setCms(prev=>({...prev,event_enabled:true,event_ornament_url:url,
+        event_ornament_fit:"contain", event_ornament_pos_x:50,event_ornament_pos_y:50,
+        event_primary_color:palette.primary,event_secondary_color:palette.secondary,
+        event_surface_tint:palette.surfaceTint,event_badge_text_color:palette.badgeText,
+      }));
+      showToast("Artwork ready. Review the layout and theme before publishing.", "success");
     } catch {
-      setExtractingPalette(false);
-      showToast("Failed to process uploaded ornament image.", "error");
+      if(version === artworkVersion.current) showToast("Could not process this image. The previous artwork has been kept.", "error");
+    } finally {
+      if(version === artworkVersion.current) setExtractingPalette(false);
     }
   };
 
@@ -290,9 +268,11 @@ export default function PublicCmsAdmin() {
       showToast("Please upload or provide an ornament image first.", "warning");
       return;
     }
+    const version = ++artworkVersion.current;
     setExtractingPalette(true);
     try {
       const paletteInfo = await extractScenePaletteFromImage(cms.event_ornament_url);
+      if(version !== artworkVersion.current) return;
       setDetectedDimensions({
         width: paletteInfo.width,
         height: paletteInfo.height,
@@ -306,18 +286,20 @@ export default function PublicCmsAdmin() {
       }));
       showToast("Scene color palette re-extracted from ornament image!", "success");
     } catch {
+      if(version !== artworkVersion.current) return;
       showToast("Could not auto-extract colors from remote URL due to CORS; use file upload or manual color pickers.", "info");
     } finally {
-      setExtractingPalette(false);
+      if(version === artworkVersion.current) setExtractingPalette(false);
     }
   };
 
   const applyAnnualEventPreset = (preset: AnnualEventPreset) => {
+    artworkVersion.current++; setExtractingPalette(false);
     setDetectedDimensions({ width: 1920, height: 120 });
     setCms((prev) => ({
       ...prev,
       event_enabled: true,
-      event_name: preset.event_name,
+      event_name: preset.event_name, event_ornament_fit:"contain",event_ornament_pos_x:50,event_ornament_pos_y:50,
       event_ornament_url: preset.ornament_svg_data_url,
       event_scene_auto_theme: true,
       event_primary_color: preset.primary_color,
@@ -413,9 +395,9 @@ export default function PublicCmsAdmin() {
     }));
   }, []);
 
-  const { eventActive: eventCurrentlyActive, palette: harmonizedPreview } = usePublicScene(cms);
-  const previewPrimaryColor = harmonizedPreview.primary;
-  const previewSurfaceTint = harmonizedPreview.surfaceTint;
+  const { eventActive: eventCurrentlyActive, sceneProps } = usePublicScene(cms);
+  const presetArtwork = eventTemplate(cms.event_ornament_url);
+  const canCrop = !presetArtwork && cms.event_ornament_fit === "cover";
 
   return (
     <div className="space-y-6 pb-16">
@@ -430,7 +412,7 @@ export default function PublicCmsAdmin() {
               variant="secondary"
               size="icon-sm"
               onClick={loadCms}
-              disabled={loading || saving}
+              disabled={loading || saving || extractingPalette}
               title="Refresh CMS Content"
               aria-label="Refresh CMS Content"
             >
@@ -442,7 +424,7 @@ export default function PublicCmsAdmin() {
               variant="secondary"
               size="sm"
               onClick={handleResetDefault}
-              disabled={saving}
+              disabled={saving || extractingPalette}
               leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
             >
               Reset Defaults
@@ -451,7 +433,7 @@ export default function PublicCmsAdmin() {
               variant="primary"
               size="sm"
               onClick={handleSave}
-              isLoading={saving}
+              disabled={extractingPalette} isLoading={saving}
               leftIcon={<Save className="w-3.5 h-3.5" />}
             >
               Publish Changes
@@ -669,11 +651,11 @@ export default function PublicCmsAdmin() {
                       Annual Event Ornament Banner &amp; Dynamic Scene Theme
                     </h2>
                     <p className="text-xs text-stone-500 mt-0.5">
-                      Upload a seasonal or annual event ornament banner. Positioned at the very top (or directly beneath the Top Announcement Bar), it automatically synchronizes the color scene of Public, Careers, and Shop pages.
+                      One event banner appears above navigation on Home, Careers and Shop. Dates use Western Indonesia Time (WIB), including the entire end date. Turn on the scene theme to apply the palette.
                     </p>
                   </div>
                   <Badge variant={eventCurrentlyActive ? "success" : "neutral"}>
-                    {eventCurrentlyActive ? "Scene Active" : "Scene Standby"}
+                    {eventCurrentlyActive ? "Scene Active" : "Scene Standby · WIB"}
                   </Badge>
                 </div>
 
@@ -732,7 +714,7 @@ export default function PublicCmsAdmin() {
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
                         <Wand2 className="w-3.5 h-3.5 text-stone-600" />
-                        <span>Quick-Load Annual Event Ornament Templates (1920 × 240 px · 16:2 Ratio)</span>
+                        <span>Responsive event templates · 1920 × 120 px</span>
                       </label>
                       <span className="text-[11px] text-stone-400">
                         Click any preset to load banner &amp; palette
@@ -781,7 +763,7 @@ export default function PublicCmsAdmin() {
                         <span>Upload Custom Ornament Banner Image</span>
                       </h3>
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 text-amber-900 border border-amber-200/90 text-[11px] font-mono font-bold">
-                        Suggested Resolution: 1920 × 240 px (16:2 Ratio)
+                        Suggested Resolution: 1920 × 120 px (16:1)
                       </span>
                     </div>
 
@@ -804,7 +786,7 @@ export default function PublicCmsAdmin() {
                           Click to upload ornament banner file
                         </p>
                         <p className="text-[11px] text-stone-500 mt-0.5">
-                          Recommended size: <strong className="font-mono text-stone-800">1920 × 240 px</strong> (or <strong className="font-mono text-stone-800">1920 × 120 px</strong>) · PNG, WebP, SVG, JPG · Auto-extracts scene color palette on upload
+                          Recommended size: <strong className="font-mono text-stone-800">1920 × 120 px</strong> · PNG, WebP, SVG, JPG · Auto-extracts scene color palette on upload
                         </p>
                       </div>
                       {detectedDimensions && (
@@ -824,7 +806,7 @@ export default function PublicCmsAdmin() {
                             <span className="font-semibold text-stone-700">
                               Current Ornament Banner Preview:
                             </span>
-                            {cms.event_ornament_fit === "cover" && (
+                            {canCrop && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-mono text-[10px] font-bold border border-stone-200">
                                 <Crosshair className="w-2.5 h-2.5 text-stone-500" />
                                 X: {typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}% · Y: {typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}%
@@ -832,7 +814,7 @@ export default function PublicCmsAdmin() {
                             )}
                           </div>
                           <div className="flex items-center gap-3">
-                            {cms.event_ornament_fit === "cover" && (
+                            {canCrop && (
                               <button
                                 type="button"
                                 onClick={handleResetOrnamentPosition}
@@ -853,7 +835,7 @@ export default function PublicCmsAdmin() {
                                   event_ornament_url: "",
                                   event_enabled: false,
                                 });
-                                setDetectedDimensions(null);
+                                artworkVersion.current++;setExtractingPalette(false);setDetectedDimensions(null);
                               }}
                               title="Remove Ornament"
                             >
@@ -862,74 +844,16 @@ export default function PublicCmsAdmin() {
                           </div>
                         </div>
 
-                        {/* Interactive Drag Frame with True 16:2 Proportional Ratio & Seamless Mist Transition */}
-                        <div
+                        <div {...sceneProps}
                           ref={ornamentContainerRef}
                           onPointerDown={handleOrnamentPointerDown}
                           onPointerMove={handleOrnamentPointerMove}
                           onPointerUp={handleOrnamentPointerUp}
                           onPointerCancel={handleOrnamentPointerUp}
-                          className={cn(
-                            "w-full aspect-[16/2] min-h-[68px] max-h-[260px] rounded-xl overflow-hidden border border-stone-300 relative select-none touch-none transition-shadow",
-                            cms.event_ornament_fit === "cover"
-                              ? isDraggingOrnament
-                                ? "cursor-grabbing ring-2 ring-stone-900/40 shadow-md"
-                                : "cursor-grab hover:border-stone-400 hover:shadow-xs"
-                              : "cursor-default",
-                          )}
-                          style={{
-                            aspectRatio: "16 / 2",
-                            background: `linear-gradient(180deg, ${previewPrimaryColor}18 0%, ${previewSurfaceTint}D9 62%, ${previewSurfaceTint}66 100%)`,
-                          }}
-                        >
-                          {cms.event_ornament_fit === "repeat-x" ? (
-                            <div
-                              className="w-full h-full bg-repeat-x pointer-events-none"
-                              style={{
-                                backgroundImage: `url("${cms.event_ornament_url}")`,
-                                backgroundSize: "auto 100%",
-                                backgroundPosition: `${typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}% ${typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}%`,
-                                WebkitMaskImage:
-                                  "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
-                                maskImage:
-                                  "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
-                              }}
-                            />
-                          ) : (
-                            <img
-                              src={cms.event_ornament_url}
-                              alt="Ornament Preview"
-                              className={cn(
-                                "w-full h-full pointer-events-none select-none",
-                                cms.event_ornament_fit === "contain"
-                                  ? "object-contain"
-                                  : "object-cover",
-                              )}
-                              style={{
-                                objectPosition:
-                                  cms.event_ornament_fit === "contain"
-                                    ? "center"
-                                    : `${typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}% ${typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}%`,
-                                WebkitMaskImage:
-                                  "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
-                                maskImage:
-                                  "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 55%, rgba(0,0,0,0.45) 82%, rgba(0,0,0,0) 100%)",
-                              }}
-                              draggable={false}
-                            />
-                          )}
-
-                          {/* Soft Feather Mist into Header preview */}
-                          <div
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 z-10"
-                            style={{
-                              background: `linear-gradient(180deg, rgba(255,255,255,0) 0%, ${previewSurfaceTint}95 65%, ${previewSurfaceTint}E6 100%)`,
-                            }}
-                            aria-hidden="true"
-                          />
-
+                          className={cn("relative rounded-xl overflow-hidden select-none",canCrop && "touch-none cursor-grab active:cursor-grabbing")}>
+                          <AnnualEventBanner cms={cms}/>
                           {/* Rule of Thirds Alignment Overlay when in Cover Mode */}
-                          {cms.event_ornament_fit === "cover" && (
+                          {canCrop && (
                             <div
                               className={cn(
                                 "pointer-events-none absolute inset-0 transition-opacity duration-150",
@@ -944,21 +868,21 @@ export default function PublicCmsAdmin() {
                           )}
 
                           {/* Floating instruction tooltip */}
-                          {cms.event_ornament_fit === "cover" && (
+                          {canCrop && (
                             <div className="absolute top-2 left-2 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-stone-900/85 backdrop-blur-md text-white text-[10px] font-bold shadow-sm z-20">
                               <Move className="w-3 h-3 text-amber-300 shrink-0" />
-                              <span>{isDraggingOrnament ? "Repositioning..." : "16:2 Frame · Hold & Drag to Reposition"}</span>
+                              <span>{isDraggingOrnament ? "Repositioning..." : "Drag to reposition"}</span>
                             </div>
                           )}
                         </div>
 
                         {/* Secondary Precision Sliders & Instant Presets */}
-                        {cms.event_ornament_fit === "cover" && (
+                        {canCrop && (
                           <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/90 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[11px] font-bold text-stone-700 flex items-center gap-1.5">
                                 <SlidersHorizontal className="w-3.5 h-3.5 text-stone-600" />
-                                Precision Controls: Vertical &amp; Horizontal Focus inside 16:2 Frame
+                                Precision Controls: Vertical &amp; Horizontal Focus for cropped artwork
                               </span>
                               <div className="flex items-center gap-1">
                                 <button
@@ -1038,8 +962,8 @@ export default function PublicCmsAdmin() {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                       <div className="sm:col-span-1">
                         <Select
-                          label="Banner Display Fit"
-                          value={cms.event_ornament_fit || "cover"}
+                          disabled={Boolean(presetArtwork)} label="Banner Display Fit"
+                          value={presetArtwork ? "contain" : cms.event_ornament_fit}
                           onChange={(e) =>
                             setCms({
                               ...cms,
@@ -1047,20 +971,20 @@ export default function PublicCmsAdmin() {
                             })
                           }
                           options={[
-                            { value: "cover", label: "Full-Width Cover (16:2 Auto)" },
-                            { value: "contain", label: "Contain Centered (16:2 Auto)" },
+                            { value: "cover", label: "Fill width · crop edges" },
+                            { value: "contain", label: "Show complete artwork" },
                             { value: "repeat-x", label: "Horizontal Pattern Repeat" },
                           ]}
                         />
                       </div>
                       <div className="sm:col-span-1">
                         <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                          Container Scaling &amp; Edge Mask
+                          Responsive layout
                         </label>
                         <div className="h-[38px] px-3 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-between text-[11px] font-mono font-bold text-stone-700">
-                          <span>Auto 16:2 Ratio</span>
+                          <span>{presetArtwork ? "Adaptive text" : "Custom image"}</span>
                           <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px]">
-                            Seamless Mist
+                            {canCrop ? "Cropped" : presetArtwork ? "Template" : cms.event_ornament_fit}
                           </span>
                         </div>
                       </div>

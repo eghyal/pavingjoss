@@ -7,13 +7,8 @@ import { cn } from "@/utils/format";
 import { formatTrackTime, type MusicTrack } from "@/features/workspace/components/music/musicTypes";
 import { TrackThumbnail } from "./MusicSharedUI";
 
-const TRENDING_PRESET_LABEL = "Trending & curated";
-const PRESET_QUERIES = [
-  TRENDING_PRESET_LABEL,
-  "Lofi Hip Hop",
-  "Jazz Coffee",
-  "Acoustic Focus",
-];
+const TRENDING_PRESET_LABEL = "Curated Library";
+const PRESET_QUERIES = [TRENDING_PRESET_LABEL, "Lofi Hip Hop", "Jazz Coffee", "Acoustic Focus"];
 
 interface MusicSearchPanelProps {
   expanded: boolean;
@@ -49,6 +44,8 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
   const [previewHighlightIdx, setPreviewHighlightIdx] = useState(-1);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const fullSearch = useRef<AbortController | null>(null);
+  useEffect(() => () => fullSearch.current?.abort(), []);
   const previewAbortRef = useRef<AbortController | null>(null);
   const previewSeqRef = useRef(0);
   const suppressNextPreviewRef = useRef(false);
@@ -133,6 +130,9 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
       setPreviewOpen(false);
       setPreviewLoading(false);
       if (queryOverride !== undefined) setSearchQuery(queryOverride);
+      fullSearch.current?.abort();
+      const controller = new AbortController();
+      fullSearch.current = controller;
       setSearching(true);
       setHasSearched(true);
       try {
@@ -140,7 +140,8 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
           q === TRENDING_PRESET_LABEL
             ? "/api/music/trending?region=MIX"
             : `/api/music/search?q=${encodeURIComponent(q)}`;
-        const res = await apiFetch(endpoint);
+        const res = await apiFetch(endpoint, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.ok && res.data?.success && Array.isArray(res.data.tracks)) {
           setSearchResults(res.data.tracks);
         } else {
@@ -148,10 +149,11 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
           showToast(res.error || res.data?.error || "Music search failed", "error");
         }
       } catch {
+        if (controller.signal.aborted) return;
         setSearchResults([]);
         showToast("Unable to reach online music catalog", "error");
       } finally {
-        setSearching(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
     },
     [searchQuery, showToast],
@@ -185,17 +187,13 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
 
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setPreviewHighlightIdx((prev) =>
-          prev + 1 >= previewResults.length ? 0 : prev + 1,
-        );
+        setPreviewHighlightIdx((prev) => (prev + 1 >= previewResults.length ? 0 : prev + 1));
         return;
       }
 
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setPreviewHighlightIdx((prev) =>
-          prev <= 0 ? previewResults.length - 1 : prev - 1,
-        );
+        setPreviewHighlightIdx((prev) => (prev <= 0 ? previewResults.length - 1 : prev - 1));
         return;
       }
 
@@ -238,10 +236,14 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
                 }
               }}
               onKeyDown={handleSearchInputKeyDown}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                fullSearch.current?.abort();
+                setSearching(false);
+                setSearchQuery(e.target.value);
+              }}
               placeholder={
                 isHost
-                  ? "Search music or paste an audio URL…"
+                  ? "Search the music library…"
                   : `Host (${hostDisplayLabel}) controls playback & queue`
               }
               aria-autocomplete="list"
@@ -255,6 +257,8 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
                 <button
                   type="button"
                   onClick={() => {
+                    fullSearch.current?.abort();
+                    setSearching(false);
                     setSearchQuery("");
                     setPreviewResults([]);
                     setPreviewOpen(false);
@@ -437,8 +441,8 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
         ) : searchResults.length === 0 ? (
           <div className="h-full px-4 flex items-center justify-center text-center text-[11px] text-stone-500 dark:text-stone-400">
             {hasSearched
-              ? "No tracks matched. Try another query or paste a direct link."
-              : "Search Audius and curated tracks, or paste a direct HTTPS audio link."}
+              ? "No library tracks matched this search."
+              : "Search by title, artist or genre. Ask your ERP administrator to add tracks if the library is empty."}
           </div>
         ) : (
           searchResults.map((item) => {
@@ -496,7 +500,11 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
                     disabled={!isHost}
                     onClick={() => onAddToQueue(item)}
                     className="h-6 px-1.5 rounded border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10px] font-semibold text-stone-600 dark:text-stone-300 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
-                    title={!isHost ? `Only room host (${hostDisplayLabel}) can edit queue` : "Add to queue"}
+                    title={
+                      !isHost
+                        ? `Only room host (${hostDisplayLabel}) can edit queue`
+                        : "Add to queue"
+                    }
                   >
                     + Queue
                   </button>

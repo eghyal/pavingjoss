@@ -1,0 +1,126 @@
+/* Reserve the same band before and after image decoding on every route. */
+[data-public-event] {
+  --ornament-height: clamp(64px, min(9svh, 8vw), 96px);
+}
+.event-frame {
+  container-type: inline-size;
+  background: linear-gradient(105deg, var(--brand-strip, #88191b), var(--brand-nav, #b50909));
+  color: white;
+  isolation: isolate;
+}
+.event-ornament {
+  height: var(--ornament-height, 80px);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  pointer-events: none;
+}
+.event-image,
+.event-pattern,
+.event-repeat {
+  height: 100%;
+  width: 100%;
+  display: block;
+}
+.event-ornament:has(.event-caption) .event-image {
+  width: 34%;
+  object-position: right center !important;
+}
+.event-caption {
+  font-size: clamp(13px, 2cqw, 20px);
+  padding-inline: 16px;
+  max-width: 65%;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  line-height: 1.25;
+}
+.event-probe {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.event-repeat {
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+}
+.event-pattern {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  object-fit: fill;
+}
+.event-copy {
+  padding-inline: 18%;
+  text-wrap: balance;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.event-copy strong {
+  display: block;
+  font-size: clamp(14px, 1.3cqw, 21px);
+  letter-spacing: 0.055em;
+}
+.event-copy span {
+  display: block;
+  font-size: clamp(10px, 0.85cqw, 13px);
+  letter-spacing: 0.08em;
+  margin-top: 5px;
+}
+@container (max-width: 900px) {
+  .event-copy {
+    padding-inline: 12%;
+  }
+  .event-copy span {
+    display: none;
+  }
+  .event-copy strong {
+    font-size: clamp(11px, 2.45cqw, 15px);
+    letter-spacing: 0.035em;
+  }
+  .event-pattern {
+    object-fit: cover;
+  }
+}
+@media (max-width: 600px) {
+  [data-public-event] {
+    --ornament-height: 56px;
+  }
+}
+
+.event-copy strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.event-mobile-name {
+  display: none;
+}
+@container (max-width: 600px) {
+  .event-ornament:has(.event-mobile-name) {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .event-ornament:has(.event-mobile-name) .event-image {
+    height: 58%;
+  }
+  .event-mobile-name {
+    display: block;
+    font:
+      700 11px/1.25 "Plus Jakarta Sans",
+      sans-serif;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 94%;
+  }
+}

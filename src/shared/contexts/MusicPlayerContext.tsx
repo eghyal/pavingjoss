@@ -238,6 +238,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
   miniBarDismissedRef.current = miniBarDismissed;
   const currentPositionRef = useRef(0);
 
+  // Persistent audio engine
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const lastEndedTrackKeyRef = useRef<string>("");
   const lastLyricsKeyRef = useRef<string>("");
@@ -271,6 +272,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [],
   );
 
+  const stoppedLocally = useRef(false);
+  stoppedLocally.current = Boolean(autoplayBlocked || playbackError);
   const getProgressSnapshot = useCallback((): MusicPlaybackProgressSnapshot => {
     const room = activeRoomRef.current;
     const track = room?.currentTrack;
@@ -282,6 +285,12 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
       };
     }
 
+    if (stoppedLocally.current)
+      return {
+        currentPositionSec: currentPositionRef.current,
+        detectedDurationSec: detectedDurationRef.current || track.durationSec || 0,
+        isActivelyTicking: false,
+      };
     const activelyPlaying = Boolean(
       room.isPlaying && !duckedRef.current && !miniBarDismissedRef.current,
     );
@@ -764,10 +773,14 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
         return;
       }
 
-      const socketAck = await emitSocketWithAck("music:playback_update", {
-        roomId: room.id,
-        ...payload,
-      });
+      const socketAck = await emitSocketWithAck(
+        "music:playback_update",
+        {
+          roomId: room.id,
+          ...payload,
+        },
+        payload.action === "NEXT" || payload.action === "ENDED" ? 14000 : 2500,
+      );
 
       if (socketAck !== null) {
         if (socketAck.roomState) {
@@ -879,10 +892,14 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
         return false;
       }
 
-      const socketAck = await emitSocketWithAck("music:queue_mutate", {
-        roomId: room.id,
-        ...payload,
-      });
+      const socketAck = await emitSocketWithAck(
+        "music:queue_mutate",
+        {
+          roomId: room.id,
+          ...payload,
+        },
+        payload.op === "RESHUFFLE_NEXT" ? 14000 : 2500,
+      );
 
       if (socketAck !== null) {
         if (socketAck.roomState) applyRoomState(socketAck.roomState);
@@ -1086,7 +1103,6 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (audioElRef.current) {
       audioElRef.current.pause();
     }
-
     const room = activeRoomRef.current;
     if (!room) return;
 
@@ -1108,7 +1124,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
       setActiveRoom((prev) => (prev ? { ...prev, isPlaying: false } : null));
     }
-  }, [socket, isConnected]);
+  }, [socket, isConnected, setProgressPosition]);
 
   const removeFromQueue = useCallback(
     (trackId: string) => {
@@ -1195,20 +1211,37 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const audio = new Audio();
     audio.preload = "auto";
     const events = new AbortController();
-    audio.addEventListener("ended", () => {
-      handleLocalTrackEndedRef.current();
-    }, { signal: events.signal });
-    audio.addEventListener("loadedmetadata", () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setProgressPosition(currentPositionRef.current, audio.duration, true);
-      }
-    }, { signal: events.signal });
-    audio.addEventListener("error", () => {
-      if (audio.src && activeRoomRef.current?.currentTrack?.trackSource === "DIRECT_AUDIO") {
-        setAutoplayBlocked(false);
-        setPlaybackError("This audio source could not be loaded.");
-      }
-    }, { signal: events.signal });
+    audio.addEventListener(
+      "ended",
+      () => {
+        if (activeRoomRef.current?.currentTrack?.trackSource === "DIRECT_AUDIO")
+          handleLocalTrackEndedRef.current();
+      },
+      { signal: events.signal },
+    );
+    audio.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (
+          activeRoomRef.current?.currentTrack?.trackSource === "DIRECT_AUDIO" &&
+          Number.isFinite(audio.duration) &&
+          audio.duration > 0
+        ) {
+          setProgressPosition(currentPositionRef.current, audio.duration, true);
+        }
+      },
+      { signal: events.signal },
+    );
+    audio.addEventListener(
+      "error",
+      () => {
+        if (audio.src && activeRoomRef.current?.currentTrack?.trackSource === "DIRECT_AUDIO") {
+          setAutoplayBlocked(false);
+          setPlaybackError("This audio source could not be loaded.");
+        }
+      },
+      { signal: events.signal },
+    );
     audioElRef.current = audio;
 
     return () => {
@@ -1363,99 +1396,70 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
       socket.off("music:room_closed", handleRoomClosed);
     };
   }, [socket, refreshRooms, joinRoom, showToast, getExpectedPosition]);
-
-  // Apply volume & mute changes smoothly to the persistent audio element
   useEffect(() => {
-    const effectiveVol = muted || duckedForCall ? 0 : volume;
-    if (audioElRef.current) {
-      audioElRef.current.volume = effectiveVol / 100;
-      audioElRef.current.muted = muted || duckedForCall;
-    }
+    const audio = audioElRef.current;
+    if (!audio) return;
+    audio.volume = muted || duckedForCall ? 0 : volume / 100;
+    audio.muted = muted || duckedForCall;
   }, [volume, muted, duckedForCall]);
 
-  const playDirectAudio = useCallback(
-    (audio: HTMLAudioElement, isCurrent: () => boolean) => {
-      void audio.play().then(
-        () => {
-          if (!isCurrent()) return;
-          setAutoplayBlocked(false);
-          setPlaybackError(null);
-        },
-        (error) => {
-          if (!isCurrent() || error?.name === "AbortError") return;
-          const blocked = error?.name === "NotAllowedError";
-          setAutoplayBlocked(blocked);
-          setPlaybackError(blocked ? null : "This audio source could not be played.");
-        },
-      );
-    },
-    [],
-  );
+  const playDirectAudio = useCallback((audio: HTMLAudioElement, isCurrent: () => boolean) => {
+    void audio.play().then(
+      () => {
+        if (!isCurrent()) return;
+        setAutoplayBlocked(false);
+        setPlaybackError(null);
+      },
+      (error) => {
+        if (!isCurrent() || error?.name === "AbortError") return;
+        const blocked = error?.name === "NotAllowedError";
+        setAutoplayBlocked(blocked);
+        setPlaybackError(blocked ? null : "This audio source could not be played.");
+      },
+    );
+  }, []);
 
-  const currentTrack = activeRoom?.currentTrack;
+  const track = activeRoom?.currentTrack;
   useEffect(() => {
     setPlaybackError(null);
     setAutoplayBlocked(false);
-  }, [activeRoom?.id, currentTrack?.externalId, currentTrack?.trackSource, currentTrack?.streamUrl]);
+  }, [activeRoom?.id, track?.externalId, track?.trackSource, track?.streamUrl]);
 
-  // Synchronize underlying the audio element with server-authoritative room state (ERP & HRIS only)
   useEffect(() => {
-    const room = activeRoom;
-    const track = room?.currentTrack || null;
-    const shouldPlay = Boolean(
-      isMusicScopeActive && room?.isPlaying && track && !duckedForCall && !miniBarDismissed,
-    );
-    const targetPos = getExpectedPosition(room);
     const audio = audioElRef.current;
-
-    if (!isMusicScopeActive) {
-      if (audio && !audio.paused) {
-        audio.pause();
-      }
+    if (!audio) return;
+    if (!isMusicScopeActive || !track) {
+      audio.pause();
+      if (!track) audio.removeAttribute("src");
+      return;
+    }
+    if (track.trackSource !== "DIRECT_AUDIO" || !track.streamUrl) {
+      audio.pause();
+      audio.removeAttribute("src");
+      setPlaybackError("This track is not available in the authorized music library.");
+      return;
+    }
+    const url = new URL(track.streamUrl, window.location.origin).href;
+    const target = getExpectedPosition(activeRoom);
+    if (audio.src !== url) {
+      audio.src = url;
+      audio.currentTime = target;
+    } else if (Math.abs(audio.currentTime - target) > 2.4) {
+      audio.currentTime = target;
+    }
+    let current = true;
+    if (activeRoom?.isPlaying && !duckedForCall && !miniBarDismissed) {
+      if (audio.paused) playDirectAudio(audio, () => current);
+    } else {
+      audio.pause();
       setAutoplayBlocked(false);
-      return;
     }
-
-    if (!track) {
-      if (audio) {
-        audio.pause();
-        if (audio.src) audio.removeAttribute("src");
-      }
-      setProgressPosition(0, 0, true);
-      return;
-    }
-
-    if (track.trackSource === "DIRECT_AUDIO") {
-      if (!track.streamUrl) {
-        audio?.pause();
-        setPlaybackError("This track has no audio source.");
-        return;
-      }
-      let cancelled = false;
-      if (audio) {
-        if (audio.src !== track.streamUrl) {
-          audio.src = track.streamUrl;
-          audio.currentTime = targetPos;
-        } else if (Math.abs(audio.currentTime - targetPos) > 2.4) {
-          audio.currentTime = targetPos;
-        }
-        audio.volume = mutedRef.current || duckedRef.current ? 0 : volumeRef.current / 100;
-
-        if (shouldPlay) {
-          if (audio.paused) playDirectAudio(audio, () => !cancelled);
-        } else {
-          audio.pause();
-          setAutoplayBlocked(false);
-        }
-      }
-      return () => { cancelled = true; };
-    }
-
-    // Old cached video entries cannot supply a playable audio stream.
-    audio?.pause();
-    setPlaybackError("Choose an audio track from Search.");
+    return () => {
+      current = false;
+    };
   }, [
     activeRoom,
+    track,
     isMusicScopeActive,
     duckedForCall,
     miniBarDismissed,
@@ -1466,8 +1470,14 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const resumeBlockedAudio = useCallback(() => {
     const room = activeRoomRef.current;
     const track = room?.currentTrack;
-    if (!isMusicScopeActiveRef.current || !room?.isPlaying || !track || duckedRef.current ||
-        miniBarDismissedRef.current) return;
+    if (
+      !isMusicScopeActiveRef.current ||
+      !room?.isPlaying ||
+      !track ||
+      duckedRef.current ||
+      miniBarDismissedRef.current
+    )
+      return;
     const targetPos = getExpectedPosition(room);
     setPlaybackError(null);
 
@@ -1477,27 +1487,31 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ c
         audio.load();
       }
       audio.currentTime = targetPos;
-      playDirectAudio(audio, () =>
-        isMusicScopeActiveRef.current && activeRoomRef.current?.currentTrack?.streamUrl === track.streamUrl,
+      playDirectAudio(
+        audio,
+        () =>
+          isMusicScopeActiveRef.current &&
+          activeRoomRef.current?.currentTrack?.streamUrl === track.streamUrl,
       );
     }
-  }, [getExpectedPosition, playDirectAudio]);
+  }, [getExpectedPosition, playDirectAudio, playbackError]);
 
   // Recover after a network interruption without restarting paused rooms or bypassing autoplay rules.
   useEffect(() => {
     const recover = () => {
       const audio = audioElRef.current;
-      if (audio?.error && !autoplayBlocked && navigator.onLine) resumeBlockedAudio();
+      if ((audio?.error || playbackError) && !autoplayBlocked && navigator.onLine)
+        resumeBlockedAudio();
     };
     window.addEventListener("online", recover);
     return () => window.removeEventListener("online", recover);
-  }, [autoplayBlocked, resumeBlockedAudio]);
+  }, [autoplayBlocked, playbackError, resumeBlockedAudio]);
 
   // Visibility-aware background engine sampler (0 React re-renders)
   useEffect(() => {
     const syncEngineSample = () => {
       if (!isMusicScopeActiveRef.current) return;
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (stoppedLocally.current || (typeof document !== "undefined" && document.hidden)) return;
       const room = activeRoomRef.current;
       const track = room?.currentTrack;
       if (!room || !track) return;

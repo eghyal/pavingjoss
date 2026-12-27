@@ -63,7 +63,7 @@ export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({ c
           ))}
         </div>
         <div {...sceneProps} data-home-event={(page === "Home" && eventCurrentlyActive) || undefined} className="home-preview-frame bg-[#F5F5F4] max-h-[680px] overflow-y-auto">
-          <PublicTopExperience cmsOverride={cms} previewMode landing home={page === "Home"}
+          <PublicTopExperience cmsOverride={cms} previewMode landing
             extraAnnouncementText={page === "Shop" && shop.announcement_enabled ? shop.announcement_text : undefined} />
           <div className={`brand-banner p-5 text-white [overflow-wrap:anywhere] ${page === "Home" ? "" : "text-center"}`}>
             <h3 className="text-2xl font-black tracking-tight leading-tight">

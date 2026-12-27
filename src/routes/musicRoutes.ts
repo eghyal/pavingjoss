@@ -2,7 +2,7 @@
  * Collaborative Music Player REST Router
  * - Room directory & creation (PUBLIC, PUBLIC_PASSWORD w/ bcrypt, PRIVATE)
  * - Password-verified room join
- * - Live online music search (Audius and direct audio streams)
+ * - Search and byte-range streaming for the local audio library
  * - Synced lyrics lookup via LRCLIB
  */
 
@@ -11,6 +11,7 @@ import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { z } from "zod";
 import db from "../db/database.ts";
+import { requireAuth } from "../middleware/auth.ts";
 import {
   buildHydratedRoomState,
   broadcastMusicRoomsChanged,
@@ -21,7 +22,8 @@ import {
   listVisibleRoomsForUser,
 } from "../services/musicSocketHub.ts";
 import {
-  isAudioTrack,
+  getLibraryAudioFile,
+  isPlayableTrack,
   getTrendingTracks,
   searchOnlineMusicTracks,
 } from "../services/musicDiscoveryService.ts";
@@ -342,7 +344,17 @@ musicRouter.delete("/api/music/rooms/:id", (req, res) => {
   }
 });
 
-// 6. Live Online Search, Instant Typing Preview + Direct Audio URL Resolver
+// Session-authenticated audio endpoint with Express byte-range support.
+musicRouter.get("/api/music/library/:trackId", requireAuth, (req, res) => {
+  const file = getLibraryAudioFile(req.params.trackId);
+  if (!file) return res.sendStatus(404);
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.sendFile(file, { cacheControl: false }, (error) => {
+    if (error && !res.headersSent) res.sendStatus(404);
+  });
+});
+
+// 6. Search the indexed audio library
 musicRouter.get("/api/music/search", async (req, res) => {
   try {
     const actor = getAuthActor(req);
@@ -407,7 +419,7 @@ musicRouter.get("/api/music/lyrics", async (req, res) => {
     const params = new URLSearchParams({
       track_name: cleanTitle || title,
     });
-    if (artist && artist !== "Online Track") {
+    if (artist && artist !== "Online Track" && artist !== "YouTube") {
       params.set("artist_name", artist.replace(/\s*-\s*Topic$/i, "").trim());
     }
     if (duration > 0) {
@@ -552,7 +564,7 @@ musicRouter.get("/api/music/playlists/:id", (req, res) => {
 
     const tracks = trackRows.map((t) => ({
       id: String(t.id),
-      trackSource: "DIRECT_AUDIO",
+      trackSource: t.track_source === "YOUTUBE" ? "YOUTUBE" : "DIRECT_AUDIO",
       externalId: String(t.external_id),
       title: String(t.title),
       artist: String(t.artist),
@@ -562,7 +574,7 @@ musicRouter.get("/api/music/playlists/:id", (req, res) => {
       streamUrl: t.stream_url || null,
       durationSec: Number(t.duration_sec || 0),
       sortOrder: Number(t.sort_order || 0),
-    })).filter(isAudioTrack);
+    })).filter(isPlayableTrack);
 
     res.json({
       success: true,
@@ -649,11 +661,11 @@ musicRouter.post("/api/music/playlists/:id/tracks", (req, res) => {
     if (!playlist) return res.status(404).json({ error: "Playlist not found" });
 
     const track = req.body?.track;
-    if (!track?.title || !track?.externalId || !isAudioTrack(track)) {
+    if (!track?.title || !track?.externalId || !isPlayableTrack(track)) {
       return res.status(400).json({ error: "Invalid track data" });
     }
 
-    const trackSource = "DIRECT_AUDIO";
+    const trackSource = track.trackSource === "YOUTUBE" ? "YOUTUBE" : "DIRECT_AUDIO";
     const maxOrderRow = db
       .prepare(
         "SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM music_playlist_tracks WHERE playlist_id = ?",
@@ -748,7 +760,7 @@ musicRouter.get("/api/music/likes", (req, res) => {
 
     const tracks = rows.map((r) => ({
       id: `LIKED-${r.external_id}`,
-      trackSource: "DIRECT_AUDIO",
+      trackSource: r.track_source === "YOUTUBE" ? "YOUTUBE" : "DIRECT_AUDIO",
       externalId: String(r.external_id),
       title: String(r.title),
       artist: String(r.artist),
@@ -758,7 +770,7 @@ musicRouter.get("/api/music/likes", (req, res) => {
       streamUrl: r.stream_url || null,
       durationSec: Number(r.duration_sec || 0),
       likedAt: String(r.liked_at || ""),
-    })).filter(isAudioTrack);
+    })).filter(isPlayableTrack);
 
     res.json({ success: true, tracks });
   } catch (err: any) {
@@ -772,7 +784,7 @@ musicRouter.post("/api/music/likes/toggle", (req, res) => {
     if (!actor) return res.status(401).json({ error: "Unauthorized" });
 
     const track = req.body?.track;
-    if (!track?.title || !track?.externalId || !isAudioTrack(track)) {
+    if (!track?.title || !track?.externalId || !isPlayableTrack(track)) {
       return res.status(400).json({ error: "Invalid track data" });
     }
 
@@ -791,7 +803,7 @@ musicRouter.post("/api/music/likes/toggle", (req, res) => {
       ).run(actor.username, externalId);
       return res.json({ success: true, liked: false, externalId });
     } else {
-      const trackSource = "DIRECT_AUDIO";
+      const trackSource = track.trackSource === "YOUTUBE" ? "YOUTUBE" : "DIRECT_AUDIO";
       db.prepare(
         `INSERT INTO music_liked_tracks (
            username, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec

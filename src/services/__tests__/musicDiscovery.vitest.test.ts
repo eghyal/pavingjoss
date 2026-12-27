@@ -1,47 +1,62 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { isAudioTrack, searchOnlineMusicTracks, resolveNextAutoplayTrack } from "../musicDiscoveryService";
+// @vitest-environment node
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  getLibraryAudioFile,
+  getTrendingTracks,
+  isPlayableTrack,
+  resolveNextAutoplayTrack,
+  searchOnlineMusicTracks,
+} from "../musicDiscoveryService";
 
+let directory: string;
+beforeEach(() => {
+  directory = mkdtempSync(path.join(tmpdir(), "erp-music-index-"));
+  vi.stubEnv("MUSIC_LIBRARY_DIR", directory);
+});
 afterEach(() => {
-  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  rmSync(directory, { recursive: true, force: true });
 });
 
-it("accepts direct HTTPS audio and skips legacy video sources", async () => {
-  const provider = vi.fn();
-  vi.stubGlobal("fetch", provider);
-  const [track] = await searchOnlineMusicTracks("https://example.org/piano.mp3");
-  expect(isAudioTrack(track)).toBe(true);
-  expect(isAudioTrack({ ...track, trackSource: "YOUTUBE" })).toBe(false);
-  for (const url of ["https://youtu.be/track", "https://example.org/test.mp4?q=1", "http://example.org/test.mp3"]) {
-    expect(await searchOnlineMusicTracks(url)).toEqual([]);
+it("indexes local files and excludes arbitrary URLs, symlinks and hidden files", async () => {
+  const file = path.join(directory, "Ada - Morning [Jazz].wav");
+  writeFileSync(file, "");
+  writeFileSync(path.join(directory, ".hidden.mp3"), "");
+  writeFileSync(path.join(directory, "notes.txt"), "");
+  symlinkSync(file, path.join(directory, "symlink.mp3"));
+  const [audio] = await searchOnlineMusicTracks("Morning");
+  expect(audio).toMatchObject({ artist: "Ada", title: "Morning", genre: "Jazz" });
+  expect(isPlayableTrack(audio)).toBe(true);
+  expect(getLibraryAudioFile(audio.externalId)).toBe(file);
+  expect(getLibraryAudioFile("../notes.txt")).toBeUndefined();
+  expect(await getTrendingTracks()).toHaveLength(1);
+  expect(await searchOnlineMusicTracks("https://example.org/other.mp3")).toEqual([]);
+  rmSync(file);
+  expect(getLibraryAudioFile(audio.externalId)).toBeUndefined();
+});
+
+it("prefers a distinct artist in the current genre before the mixed library", async () => {
+  for (const file of [
+    "[ID] Ada - Morning [Jazz].wav",
+    "Bea - Night [Jazz].mp3",
+    "[ID] Cora - Noon [Rock].mp3",
+  ]) {
+    writeFileSync(path.join(directory, file), "");
   }
-  expect(provider).not.toHaveBeenCalled();
+  const [morning, night, noon] = await getTrendingTracks();
+  expect([morning.artist, night.artist, noon.artist]).toEqual(["Ada", "Bea", "Cora"]);
+  expect((await resolveNextAutoplayTrack(morning, new Set()))?.track).toEqual(night);
+  expect((await resolveNextAutoplayTrack(morning, new Set([night.externalId])))?.track).toEqual(
+    noon,
+  );
+  expect(
+    await resolveNextAutoplayTrack(morning, new Set([night.externalId, noon.externalId])),
+  ).toBeNull();
 });
 
-it("excludes unavailable tracks and builds an audio stream for public tracks", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: [
-    { id: "private", is_stream_gated: true },
-    { id: "blocked", is_streamable: false },
-    { id: "jazz", title: "Jazz", duration: 123 },
-  ] })));
-  const tracks = await searchOnlineMusicTracks("audio fixture");
-  expect(tracks).toHaveLength(1);
-  expect(isAudioTrack(tracks[0])).toBe(true);
-  expect(tracks[0].streamUrl).toContain("/tracks/jazz/stream?");
-});
-
-it("stops autoplay gracefully when discovery is offline", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
+it("stops cleanly when the library is empty", async () => {
   expect(await resolveNextAutoplayTrack(null, new Set())).toBeNull();
-});
-
-it("prefers a different artist in the same genre and never recycles excluded items", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Offline")));
-  vi.stubEnv("MUSIC_CATALOG_JSON", JSON.stringify(["A","B"].map(artist => ({
-    title: "Night", artist, genre: "Dreamwave", url: "https://example.org/"+artist+".mp3",
-  }))));
-  try {
-    const tracks = await searchOnlineMusicTracks("Dreamwave");
-    expect((await resolveNextAutoplayTrack({artist:"A",genre:"Dreamwave"},new Set()))?.track.artist).toBe("B");
-    expect(await resolveNextAutoplayTrack(tracks[0],new Set([tracks[1].externalId]))).toBeNull();
-  } finally { vi.unstubAllEnvs(); }
 });

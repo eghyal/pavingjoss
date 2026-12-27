@@ -70,7 +70,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
       volume,
       muted,
       autoplayBlocked,
-      playbackError,
+      playbackError, setHubMounted,
       duckedForCall,
       lyrics,
       loadingLyrics,
@@ -111,6 +111,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
     const [targetTrackForPlaylist, setTargetTrackForPlaylist] = useState<MusicTrack | null>(null);
 
     const track = activeRoom?.currentTrack || null;
+    useEffect(() => {setHubMounted(true); return () => setHubMounted(false);},[setHubMounted]);
     const [heroCoverFailed, setHeroCoverFailed] = useState(false);
     useEffect(() => {
       setHeroCoverFailed(false);
@@ -263,7 +264,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                           ? track.artist
                           : expanded
                             ? isHost || !activeRoom
-                              ? "Search tracks or paste an HTTPS audio link"
+                              ? "Search the music library"
                               : `Hosted by ${hostDisplayLabel}`
                             : "Expand to browse music")}
                     </span>
@@ -470,7 +471,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                               !isHost
                                 ? `Only room host (${hostDisplayLabel}) can toggle autoplay`
                                 : activeRoom.autoplayEnabled
-                                  ? "Autoplay ON: automatically continues with trending & same-genre tracks"
+                                  ? "Autoplay ON: continues with related tracks from your music library"
                                   : "Autoplay OFF: stops when queue finishes"
                             }
                             className={cn(

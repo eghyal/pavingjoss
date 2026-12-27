@@ -370,25 +370,11 @@ button.shop-filter { padding-inline: 1rem; }
 }
 
 /* Share the first viewport between the ornament, ticker, navigation and hero. */
-[data-home-event] {
-  --ornament-height: clamp(40px, min(8vw, 10svh), 100px);
-  --ornament-backdrop: linear-gradient(180deg, var(--brand-strip), var(--brand-nav));
-  --ornament-mask: none;
-}
-[data-home-event] .event-ornament {
-  aspect-ratio: auto;
-  height: var(--ornament-height);
-  min-height: 0;
-}
-[data-home-event] :is(.event-mist, .event-brand-label) { display: none; }
-[data-home-event] .event-ticker-label { max-width: 26%; }
-[data-home-event] .event-ticker-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-home-event] .paving-hero {
   padding-block: clamp(1.75rem, 4svh, 3.5rem) clamp(3.5rem, 7svh, 5rem);
 }
 [data-home-event] .paving-hero-intro { gap: clamp(.85rem, 2svh, 1.25rem); }
 .home-preview-frame[data-home-event] { container-type: inline-size; }
-.home-preview-frame[data-home-event] .event-ornament { height: clamp(32px, 10cqw, 52px); }
 [data-home-event] .paving-hero-content:has(.paving-hero-product) h1 { font-size: clamp(3.5rem, min(5.65vw, 9svh), 5.65rem); }
 [data-home-event] .paving-hero-product { width: min(48vw, 72svh, 67rem); top: 58%; }
 @media (forced-colors: active) {
@@ -426,10 +412,7 @@ button.shop-filter { padding-inline: 1rem; }
 .paving-landing-header[data-compact] .public-nav-link > span {opacity:0;transform:scale(.68) translateX(-8px);}
 .paving-landing-header[data-compact] .public-nav-link::after {transform:scaleX(.36);}
 .paving-landing-header .public-nav-link::after {transition:transform .38s;}
-[data-home-event] .event-ornament {background:var(--brand-nav);padding-block:clamp(3px,.65svh,8px);}
-[data-home-event] .event-ornament img {object-fit:contain;object-position:center;max-width:1600px;margin-inline:auto;}
 @media (max-width: 767px) {
-  [data-home-event] {--ornament-height:clamp(32px,8vw,56px);}
   [data-home-event] .paving-hero {padding-block:clamp(1.5rem,5svh,3rem) clamp(3rem,8svh,5rem);}
 }
 @media (prefers-reduced-motion:reduce) {

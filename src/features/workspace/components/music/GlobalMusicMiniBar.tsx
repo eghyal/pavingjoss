@@ -47,7 +47,6 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
   } = useMusicPlayer();
 
   const track = activeRoom?.currentTrack || null;
-  const directAudioError = track?.trackSource === "DIRECT_AUDIO" && playbackError;
   const [artworkError, setArtworkError] = useState(false);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef<HTMLSpanElement | null>(null);
@@ -195,13 +194,13 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
         </div>
 
         <div className="ml-auto flex items-center gap-1 flex-wrap">
-          {track.trackSource === "DIRECT_AUDIO" && (autoplayBlocked || directAudioError) && activeRoom?.isPlaying && (
+          {(autoplayBlocked || playbackError) && activeRoom?.isPlaying && (
             <button
               type="button"
               onClick={resumeBlockedAudio}
               className="h-7 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
             >
-              {directAudioError ? "Retry audio" : "Enable audio"}
+              {playbackError ? "Retry audio" : "Enable audio"}
             </button>
           )}
 
@@ -295,9 +294,9 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
           </button>
         </div>
       </div>
-      {directAudioError && (
+      {playbackError && (
         <p role="status" className="px-3 pb-2 text-xs text-rose-700 dark:text-rose-300">
-          {directAudioError}
+          {playbackError}
         </p>
       )}
     </div>

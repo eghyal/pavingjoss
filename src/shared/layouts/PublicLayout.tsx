@@ -1,3 +1,4 @@
+import { AnnualEventBanner } from "./AnnualEventBanner";
 import "@/features/public/components/pavingHero.css";
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -63,6 +64,7 @@ function resolveScene(cms: PublicCmsConfig) {
     ? resolveEventPalette(cms)
     : { primary: "#b02524", secondary: "#8e1d1c", surfaceTint: "#fff1e6", badgeText: "#591414" };
   const sceneProps = {
+    "data-public-event": eventActive || undefined,
     "data-public-scene": sceneThemeActive ? "active" : "brand",
     style: {
       "--scene-primary": palette.primary,
@@ -141,12 +143,10 @@ export function PublicTopExperience({
   cmsOverride,
   landing = false,
   extraAnnouncementText,
-  home = false,
   previewMode = false,
 }: {
   cmsOverride?: Partial<PublicCmsConfig> | null;
   extraAnnouncementText?: string;
-  home?: boolean;
   previewMode?: boolean;
   landing?: boolean;
 }) {
@@ -180,22 +180,6 @@ export function PublicTopExperience({
     /[^0-9]/g,
     "",
   );
-  const ornamentPosX =
-    typeof cms.event_ornament_pos_x === "number" && !isNaN(cms.event_ornament_pos_x)
-      ? cms.event_ornament_pos_x
-      : 50;
-  const ornamentPosY =
-    typeof cms.event_ornament_pos_y === "number" && !isNaN(cms.event_ornament_pos_y)
-      ? cms.event_ornament_pos_y
-      : 50;
-
-  const alphaMaskStyle: React.CSSProperties = {
-    WebkitMaskImage:
-      "var(--ornament-mask, linear-gradient(180deg, black, #000f 55%, #0007 82%, transparent))",
-    maskImage:
-      "var(--ornament-mask, linear-gradient(180deg, black, #000f 55%, #0007 82%, transparent))",
-  };
-
   return (
     <div className="w-full relative z-40">
       <style>{`
@@ -282,16 +266,6 @@ export function PublicTopExperience({
           }}
         >
           <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-4 relative">
-            {eventActive && cms.event_name && (
-              <div className="event-ticker-label hidden sm:inline-flex items-center border-r border-stone-300/90 pr-3.5 shrink-0 z-20">
-                <span
-                  className="font-mono text-[11px] font-bold tracking-[0.14em] uppercase"
-                  style={{ color: landing ? "white" : badgeTextColor }}
-                >
-                  {cms.event_name}
-                </span>
-              </div>
-            )}
 
             <div className="flex-1 overflow-hidden relative">
               <div
@@ -342,70 +316,7 @@ export function PublicTopExperience({
         </div>
       )}
 
-      {/* 2. ANNUAL EVENT ORNAMENT BANNER (Auto Proportional 16:2 Ratio + Seamless Atmospheric Mist Transition) */}
-      {eventActive && (
-        <div
-          className="event-ornament w-full aspect-[16/2] min-h-[68px] max-h-[260px] relative overflow-hidden"
-          style={{
-            background: `var(--ornament-backdrop, linear-gradient(180deg, ${primaryColor}18 0%, ${surfaceTint}D9 62%, ${surfaceTint}66 100%))`,
-          }}
-        >
-          {/* Continuous Atmospheric Backdrop Glow extending behind the navbar & top of page */}
-          <div
-            className="event-mist pointer-events-none absolute inset-x-0 -top-2 -bottom-16 z-0"
-            style={{
-              background: `radial-gradient(ellipse 90% 100% at 50% 0%, ${primaryColor}22 0%, ${surfaceTint}D9 54%, rgba(245, 245, 244, 0) 100%)`,
-            }}
-            aria-hidden="true"
-          />
-
-          {/* Ornament Image Layer with Seamless Multi-Stop Alpha Mask */}
-          <div
-            className="w-full h-full relative z-10 overflow-hidden"
-            style={alphaMaskStyle}
-          >
-            {!home && cms.event_ornament_fit === "repeat-x" ? (
-              <div
-                className="w-full h-full bg-repeat-x"
-                style={{
-                  backgroundImage: `url("${cms.event_ornament_url}")`,
-                  backgroundSize: "auto 100%",
-                  backgroundPosition: `${ornamentPosX}% ${ornamentPosY}%`,
-                }}
-                role="img"
-                aria-label={cms.event_name || "Annual Event Ornament Banner"}
-              />
-            ) : (
-              <img
-                src={cms.event_ornament_url}
-                alt={cms.event_name || "Annual Event Ornament Banner"}
-                className={cn(
-                  "w-full h-full select-none pointer-events-none",
-                  home || cms.event_ornament_fit === "contain"
-                    ? "object-contain"
-                    : "object-cover",
-                )}
-                style={{
-                  objectPosition:
-                    home || cms.event_ornament_fit === "contain"
-                      ? "center"
-                      : `${ornamentPosX}% ${ornamentPosY}%`,
-                }}
-                referrerPolicy="no-referrer"
-              />
-            )}
-          </div>
-
-          {/* Soft Feather Mist into Header so no hard border is ever visible */}
-          <div
-            className="event-mist pointer-events-none absolute inset-x-0 bottom-0 h-12 z-10"
-            style={{
-              background: `linear-gradient(180deg, rgba(255,255,255,0) 0%, ${surfaceTint}95 65%, ${surfaceTint}E6 100%)`,
-            }}
-            aria-hidden="true"
-          />
-        </div>
-      )}
+      {eventActive && <AnnualEventBanner cms={cms} />}
     </div>
   );
 }
@@ -418,7 +329,6 @@ export function PublicHeader({
   landing?: boolean;
 } = {}) {
   const location = useLocation();
-  const home = landing && location.pathname === "/";
   const headerRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const header = headerRef.current;
@@ -440,7 +350,6 @@ export function PublicHeader({
   const cms = usePublicCmsConfig(cmsOverride);
   const { eventActive, sceneThemeActive, palette: harmonized } = resolveScene(cms);
   const activeSurfaceTint = harmonized.surfaceTint;
-  const activeBadgeText = harmonized.badgeText;
 
   useEffect(() => {
     setIsMobileMenuOpen(false);
@@ -470,7 +379,7 @@ export function PublicHeader({
 
   return (
     <>
-      <PublicTopExperience cmsOverride={cms} landing={landing} home={home} />
+      <PublicTopExperience cmsOverride={cms} landing={landing} />
 
       {isMobileMenuOpen && (
         <div
@@ -510,14 +419,6 @@ export function PublicHeader({
             <span className="font-sans text-lg md:text-[21px] font-extrabold text-stone-900 tracking-[-0.03em] leading-none whitespace-nowrap">
               Paving Joss
             </span>
-            {eventActive && cms.event_name && (
-              <span
-                className="event-brand-label hidden xl:inline-flex items-center border-l border-stone-300 pl-3 ml-1 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] leading-none whitespace-nowrap"
-                style={{ color: landing ? "white" : activeBadgeText, maxWidth: "15rem", overflow: "hidden" }}
-              >
-                {cms.event_name}
-              </span>
-            )}
           </Link>
 
           {/* Zone 2: Clean Horizontal Navigation Links with Icons */}
