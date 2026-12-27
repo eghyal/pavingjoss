@@ -57,6 +57,18 @@ it("prefers a distinct artist in the current genre before the mixed library", as
   ).toBeNull();
 });
 
-it("stops cleanly when the library is empty", async () => {
-  expect(await resolveNextAutoplayTrack(null, new Set())).toBeNull();
+it("offers online tracks without a local library or a working chart provider", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    const charts = await getTrendingTracks();
+    expect(charts.length).toBeGreaterThan(0);
+    expect(charts.every(isPlayableTrack)).toBe(true);
+    const [video] = await searchOnlineMusicTracks("https://youtu.be/jfKfPfyJRdk");
+    expect(video.externalId).toBe("jfKfPfyJRdk");
+    expect(isPlayableTrack(video)).toBe(true);
+    expect(isPlayableTrack({ ...video, externalId: "bad/id" })).toBe(false);
+    expect(isPlayableTrack({ ...video, trackSource: "DIRECT_AUDIO" })).toBe(false);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });

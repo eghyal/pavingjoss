@@ -7,6 +7,7 @@ describe("Annual Event ornaments", () => {
     const svg = decodeURIComponent(url.slice(url.indexOf(",") + 1));
     const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
     expect(doc.querySelector("parsererror")).toBeNull();
+    expect(doc.documentElement.getAttribute("viewBox")).toBe("0 0 1920 240");
     expect(doc.querySelectorAll("text")).toHaveLength(2);
 
     const saved = url.replaceAll("%26amp%3B", "%26");
@@ -48,12 +49,15 @@ it("keeps preset copy out of the background and normalizes saved custom layouts"
   expect(
     mergePublicCms({
       event_ornament_url: " /image.webp ",
+      event_ornament_fit: "cover",
+      event_ornament_height: 84,
       event_ornament_pos_x: -12,
       event_ornament_pos_y: 110,
     }),
   ).toMatchObject({
     event_ornament_url: "/image.webp",
     event_ornament_fit: "contain",
+    event_ornament_height: 240,
     event_ornament_pos_x: 0,
     event_ornament_pos_y: 100,
   });

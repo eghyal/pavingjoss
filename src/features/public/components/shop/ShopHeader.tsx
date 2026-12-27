@@ -1,10 +1,14 @@
+import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShoppingBag, Search, Package, ArrowLeft, X, LogOut } from "lucide-react";
-
+import { cn } from "@/utils/format";
 
 interface ShopHeaderProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  mobile?: boolean;
+  onHome?: () => void;
+  onMobileSearchActivate?: () => void;
   cartItemCount: number;
   orderCount?: number;
   onOpenCart: () => void;
@@ -18,6 +22,9 @@ interface ShopHeaderProps {
 export function ShopHeader({
   searchQuery,
   onSearchChange,
+  mobile,
+  onHome,
+  onMobileSearchActivate,
   cartItemCount,
   orderCount = 0,
   onOpenCart,
@@ -27,7 +34,7 @@ export function ShopHeader({
   onOpenProfile,
   onLogoutCustomer,
 }: ShopHeaderProps) {
-
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const navigate = useNavigate();
 
   const handleBack = () => {
@@ -37,6 +44,78 @@ export function ShopHeader({
       navigate("/");
     }
   };
+
+  if (mobile)
+    return (
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-colors">
+        {/* Compact Mobile Single-Row Header: [← Kembali] [Cari...] [🛍️ Cart] */}
+        <div className="md:hidden w-full max-w-full min-w-0 overflow-hidden px-3 h-[60px] flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onHome ?? handleBack}
+            className="public-focus-ring flex items-center justify-center gap-1 min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-stone-50 hover:bg-stone-100 active:scale-[0.98] text-stone-800 font-bold text-xs border border-stone-200 transition-all touch-manipulation cursor-pointer shrink-0"
+            title="Kembali"
+            aria-label="Kembali"
+          >
+            <ArrowLeft className="w-4 h-4 text-stone-700" />
+            <span className="hidden xs:inline">Kembali</span>
+          </button>
+
+          <div
+            className={cn(
+              "flex-1 min-w-0 relative flex items-center bg-stone-50 rounded-xl border transition-all duration-200 min-h-[44px]",
+              isSearchFocused
+                ? "bg-white border-stone-900 ring-2 ring-stone-900/5"
+                : "border-stone-200",
+            )}
+          >
+            <Search className="w-4 h-4 text-stone-400 ml-3 shrink-0" />
+            <input
+              type="search"
+              aria-label="Cari produk"
+              maxLength={160}
+              value={searchQuery}
+              onChange={(e) => {
+                onSearchChange(e.target.value);
+                onMobileSearchActivate?.();
+              }}
+              onFocus={() => {
+                setIsSearchFocused(true);
+                onMobileSearchActivate?.();
+              }}
+              onBlur={() => setIsSearchFocused(false)}
+              placeholder="Cari paving, kanstin, U-ditch..."
+              className="no-base-style border-0 w-full bg-transparent py-2 px-2.5 text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:outline-hidden"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange("")}
+                className="min-w-[36px] min-h-[36px] mr-1 flex items-center justify-center text-stone-400 hover:text-stone-700 rounded-lg cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenCart}
+            className="public-focus-ring relative flex items-center justify-center gap-1.5 min-w-[48px] min-h-[44px] px-3 rounded-xl bg-[#b02524] hover:bg-[#8e1d1c] text-white font-bold text-xs transition-all active:scale-[0.98] touch-manipulation cursor-pointer shrink-0 shadow-2xs"
+            aria-label="Lihat Keranjang"
+            title="Keranjang Belanja"
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            {cartItemCount > 0 && (
+              <span className="bg-white text-[#b02524] text-[10px] font-black font-mono tabular-nums px-1.5 py-0.5 rounded-full min-w-[18px] text-center leading-none">
+                {cartItemCount > 99 ? "99+" : cartItemCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </header>
+    );
 
   const search = (
     <div className="shop-search">
@@ -74,7 +153,10 @@ export function ShopHeader({
             <span className="hidden sm:inline">Kembali</span>
           </button>
 
-          <Link to="/shop" className="public-focus-ring flex items-center gap-2.5 group shrink-0 rounded-lg py-1">
+          <Link
+            to="/shop"
+            className="public-focus-ring flex items-center gap-2.5 group shrink-0 rounded-lg py-1"
+          >
             <img
               src="/logo.png"
               alt="Logo Paving Joss"
@@ -109,7 +191,10 @@ export function ShopHeader({
                   {customer.avatar_url ? (
                     <img src={customer.avatar_url} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    <span aria-hidden="true" className="flex h-full w-full items-center justify-center text-xs font-bold text-stone-700">
+                    <span
+                      aria-hidden="true"
+                      className="flex h-full w-full items-center justify-center text-xs font-bold text-stone-700"
+                    >
                       {(customer.customer_name || "C").trim().slice(0, 1).toUpperCase()}
                     </span>
                   )}

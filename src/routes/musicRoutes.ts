@@ -29,9 +29,10 @@ import {
 } from "../services/musicDiscoveryService.ts";
 
 export const musicRouter = Router();
+musicRouter.use("/api/music", requireAuth);
 
 function getAuthActor(req: any): { username: string; role: string; name: string } | null {
-  const username = req.username || req.user?.username || (req.headers?.["x-user-email"] as string);
+  const username = req.username || req.user?.username;
   if (!username) return null;
   const row = db
     .prepare("SELECT username, role, name FROM users WHERE TRIM(username) = TRIM(?) COLLATE NOCASE")
@@ -345,7 +346,7 @@ musicRouter.delete("/api/music/rooms/:id", (req, res) => {
 });
 
 // Session-authenticated audio endpoint with Express byte-range support.
-musicRouter.get("/api/music/library/:trackId", requireAuth, (req, res) => {
+musicRouter.get("/api/music/library/:trackId", (req, res) => {
   const file = getLibraryAudioFile(req.params.trackId);
   if (!file) return res.sendStatus(404);
   res.setHeader("Cache-Control", "private, no-store");
@@ -354,12 +355,13 @@ musicRouter.get("/api/music/library/:trackId", requireAuth, (req, res) => {
   });
 });
 
-// 6. Search the indexed audio library
+// 6. Local and online search
 musicRouter.get("/api/music/search", async (req, res) => {
   try {
     const actor = getAuthActor(req);
     if (!actor) return res.status(401).json({ error: "Unauthorized" });
 
+    if(req.query.q!==undefined && (typeof req.query.q!=="string" || req.query.q.length>512)) return res.status(400).json({error:"Invalid search query"});
     const query = String(req.query.q || "").trim();
     if (!query) {
       return res.json({ success: true, tracks: [] });
@@ -480,8 +482,8 @@ musicRouter.get("/api/music/playlists", (req, res) => {
     const rows = db
       .prepare(
         `SELECT p.*,
-           (SELECT COUNT(*) FROM music_playlist_tracks pt WHERE pt.playlist_id = p.id AND pt.track_source = 'DIRECT_AUDIO') AS track_count,
-           (SELECT pt2.artwork_url FROM music_playlist_tracks pt2 WHERE pt2.playlist_id = p.id AND pt2.track_source = 'DIRECT_AUDIO' ORDER BY pt2.sort_order ASC, pt2.created_at ASC LIMIT 1) AS first_artwork
+           (SELECT COUNT(*) FROM music_playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count,
+           (SELECT pt2.artwork_url FROM music_playlist_tracks pt2 WHERE pt2.playlist_id = p.id ORDER BY pt2.sort_order ASC, pt2.created_at ASC LIMIT 1) AS first_artwork
          FROM music_playlists p
          WHERE TRIM(p.owner_username) = TRIM(?) COLLATE NOCASE
          ORDER BY p.updated_at DESC, p.created_at DESC`,
@@ -557,7 +559,7 @@ musicRouter.get("/api/music/playlists/:id", (req, res) => {
     const trackRows = db
       .prepare(
         `SELECT * FROM music_playlist_tracks
-         WHERE playlist_id = ? AND track_source = 'DIRECT_AUDIO'
+         WHERE playlist_id = ?
          ORDER BY sort_order ASC, created_at ASC`,
       )
       .all(req.params.id) as any[];
@@ -753,7 +755,7 @@ musicRouter.get("/api/music/likes", (req, res) => {
     const rows = db
       .prepare(
         `SELECT * FROM music_liked_tracks
-         WHERE TRIM(username) = TRIM(?) COLLATE NOCASE AND track_source = 'DIRECT_AUDIO'
+         WHERE TRIM(username) = TRIM(?) COLLATE NOCASE
          ORDER BY liked_at DESC`,
       )
       .all(actor.username) as any[];

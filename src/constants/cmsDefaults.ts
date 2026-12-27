@@ -176,6 +176,8 @@ export interface AnnualEventPreset {
   ornament_svg_data_url: string;
 }
 
+export const EVENT_ARTWORK = {width: 1920, height: 240} as const;
+const legacyOrnaments = new Map<string, string>();
 const templates = new Map<string, {title:string; subtitle:string; pattern:string}>();
 export function eventTemplate(url:string){ return templates.get(url); }
 
@@ -235,7 +237,7 @@ function buildOrnamentSvgDataUrl(params: {
 
   const escapeText = (value: string) =>
     value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 120" width="1920" height="120">
+  const previous = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 120" width="1920" height="120">
     <defs>
       <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="0%">
         <stop offset="0%" stop-color="${bgStart}" />
@@ -252,9 +254,26 @@ function buildOrnamentSvgDataUrl(params: {
   </svg>`;
 
   const encode = (source:string) => `data:image/svg+xml;utf8,${encodeURIComponent(source)}`;
+  // Keep the previous serialized artwork as a fingerprint for saved presets.
+  // Translate the ornaments as a group instead of stretching circles vertically.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 240" width="1920" height="240">
+    <defs>
+      <linearGradient id="scene">
+        <stop stop-color="${bgStart}"/><stop offset=".5" stop-color="${accent}"/><stop offset="1" stop-color="${bgEnd}"/>
+      </linearGradient>
+    </defs>
+    <rect width="1920" height="240" fill="url(#scene)"/>
+    <g transform="translate(0 60)">${patternMarkup}</g>
+    <text x="960" y="112" text-anchor="middle" fill="white" font-family="sans-serif" font-weight="800" font-size="32">${escapeText(title)}</text>
+    <text x="960" y="158" text-anchor="middle" fill="${gold}" font-family="sans-serif" font-size="18" letter-spacing="2">${escapeText(subtitle)}</text>
+  </svg>`;
   const url = encode(svg);
+  for (const source of [encode(previous), url]) {
+    legacyOrnaments.set(source, url);
+    legacyOrnaments.set(source.replaceAll("%26amp%3B", "%26"), url);
+  }
   // Only our own SVG templates use responsive HTML text. Never parse uploaded markup.
-  const pattern = svg.replace(/<text .*?<\/text>/g, "").replace("<svg ", '<svg preserveAspectRatio="none" ');
+  const pattern = svg.replace(/<text .*?<\/text>/g, "");
   templates.set(url,{title,subtitle,pattern:encode(pattern)});
   return url;
 }
@@ -363,7 +382,7 @@ export const DEFAULT_PUBLIC_CMS: PublicCmsConfig = {
   event_start_date: "",
   event_end_date: "",
   event_ornament_url: "",
-  event_ornament_height: 84,
+  event_ornament_height: EVENT_ARTWORK.height,
   event_ornament_fit: "contain",
   event_ornament_pos_x: 50,
   event_ornament_pos_y: 50,
@@ -577,12 +596,6 @@ export const DEFAULT_SHOP_CMS: ShopCmsConfig = {
   ],
 };
 
-// Older bundled banners contained raw ampersands in SVG text. Only upgrade
-// exact matches so uploaded artwork and custom data URLs remain untouched.
-const legacyOrnaments = new Map(ANNUAL_EVENT_PRESETS.map(({ ornament_svg_data_url: url }) =>
-  [url.replaceAll("%26amp%3B", "%26"), url] as const,
-));
-
 export function mergePublicCms(raw?: Partial<PublicCmsConfig> | null): PublicCmsConfig {
   if (!raw || typeof raw !== "object") return DEFAULT_PUBLIC_CMS;
   return {
@@ -590,7 +603,8 @@ export function mergePublicCms(raw?: Partial<PublicCmsConfig> | null): PublicCms
     ...raw,
     event_ornament_url: typeof raw.event_ornament_url === "string" ? legacyOrnaments.get(raw.event_ornament_url.trim()) ?? raw.event_ornament_url.trim() : "",
     event_name: typeof raw.event_name === "string" ? raw.event_name.trim() : "",
-    event_ornament_fit: raw.event_ornament_fit === "cover" || raw.event_ornament_fit === "repeat-x" ? raw.event_ornament_fit : "contain",
+    event_ornament_height: EVENT_ARTWORK.height,
+    event_ornament_fit: raw.event_ornament_fit === "repeat-x" ? "repeat-x" : "contain",
     stats:
       Array.isArray(raw.stats) && raw.stats.length > 0
         ? raw.stats

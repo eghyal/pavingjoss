@@ -1,3 +1,5 @@
+import { MobileSocialShopFeed } from "../components/shop/MobileSocialShopFeed";
+import { ShopMobileBottomNav, type ShopMobileTab } from "../components/shop/ShopMobileBottomNav";
 import { Heart, LayoutGrid, List as ListIcon, GalleryVertical } from "lucide-react";
 import { useWishlist } from "../components/shop/useWishlist";
 import { ProductReviews } from "../components/shop/ProductReviews";
@@ -22,7 +24,6 @@ import {
 } from "@/features/public/components/shop/CustomerAuthModal";
 import { CustomerProfileModal } from "@/features/public/components/shop/CustomerProfileModal";
 import { StorefrontRfqModal } from "@/features/public/components/shop/StorefrontRfqModal";
-import { Badge } from "@/shared/ui/Badge";
 import { useShopCart } from "@/hooks/useShopCart";
 import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/utils/format";
@@ -34,7 +35,6 @@ import {
   ChevronDown,
   RefreshCw,
   ArrowRight,
-  ShoppingBag,
   FileText,
   Package,
   HelpCircle,
@@ -107,6 +107,16 @@ export default function Shop() {
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  const [failedPromo, setFailedPromo] = useState<string | null>(null);
+  const [bundlesOpen, setBundlesOpen] = useState(false);
+  const [tab, setTab] = useState<ShopMobileTab>("HOME");
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const update = () => setMobile(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const [mode, setMode] = useState<CatalogMode>("grid");
   const [savedOnly, setSavedOnly] = useState(false);
   const wishlist = useWishlist(customer?.shop_customer_id || customer?.id);
@@ -131,7 +141,6 @@ export default function Shop() {
   const [selectedProduct, setSelectedProduct] = useState<ShopProduct | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [isSuccessOpen, setIsSuccessOpen] = useState(false);
   const [isTrackingOpen, setIsTrackingOpen] = useState(false);
   const [lastPlacedOrder, setLastPlacedOrder] = useState<any>(null);
   const [trackingOrderNumber, setTrackingOrderNumber] = useState<string>("");
@@ -168,7 +177,11 @@ export default function Shop() {
     } catch {}
   };
 
+  const ordersRequest = useRef<AbortController | null>(null);
   const fetchCustomerOrders = async (activeCust = customer) => {
+    ordersRequest.current?.abort();
+    const controller = new AbortController();
+    ordersRequest.current = controller;
     if (!activeCust?.id) {
       setCustomerOrders([]);
       return;
@@ -176,19 +189,21 @@ export default function Shop() {
 
     setIsLoadingOrders(true);
     try {
-      const res = await fetch("/api/shop/customer-orders", {
+      const res = await fetch("/api/shop/customer-orders?scope=owned", {
+        signal: controller.signal,
         credentials: "include",
       });
       const json = await res.json();
+      if (controller.signal.aborted) return;
       if (res.ok && json?.success && Array.isArray(json.data)) {
         setCustomerOrders(json.data);
       } else if (res.status === 401) {
         setCustomerOrders([]);
       }
     } catch (err) {
-      console.warn("Failed to load customer orders:", err);
+      if (!controller.signal.aborted) console.warn("Failed to load customer orders:", err);
     } finally {
-      setIsLoadingOrders(false);
+      if (!controller.signal.aborted) setIsLoadingOrders(false);
     }
   };
 
@@ -258,11 +273,10 @@ export default function Shop() {
 
   // Fetch customer's orders whenever customer logs in or changes
   useEffect(() => {
-    if (customer) {
-      fetchCustomerOrders(customer);
-    } else {
-      setCustomerOrders([]);
-    }
+    setCustomerOrders([]);
+    if (customer) void fetchCustomerOrders(customer);
+    else setIsLoadingOrders(false);
+    return () => ordersRequest.current?.abort();
   }, [customer?.id, customer?.email, customer?.phone]);
 
   // Sync cart updates to server if customer is authenticated
@@ -308,7 +322,7 @@ export default function Shop() {
     if (json?.success) {
       const nextProducts: ShopProduct[] = json.data || [];
       setProducts(nextProducts);
-      if (json.categories && json.categories.length > 0) {
+      if (Array.isArray(json.categories)) {
         setCategories(json.categories);
       }
       setSelectedProduct((prev) => {
@@ -570,7 +584,6 @@ export default function Shop() {
     }
     setLastPlacedOrder(orderData);
     clearCart();
-    setIsSuccessOpen(true);
     fetchCustomerOrders(customer);
   };
 
@@ -724,37 +737,55 @@ export default function Shop() {
 
   useStaggerBatch(bundlesGridRef, {
     selector: "[data-gsap-card]",
-    deps: [shopCms.show_bundles, shopCms.bundles?.length],
+    deps: [mobile, tab, bundlesOpen, shopCms.show_bundles, shopCms.bundles?.length],
   });
 
   useStaggerBatch(productsGridRef, {
     selector: "[data-gsap-card]",
-    deps: [isLoading, shown.length, selectedCategory, sortBy, mode, savedOnly],
+    deps: [mobile, tab, isLoading, shown.length, selectedCategory, sortBy, mode, savedOnly],
   });
 
   useStaggerBatch(infoSectionsRef, {
     selector: "[data-gsap-card]",
-    deps: [shopCms.show_info_sections, shopCms.fleets?.length, shopCms.faqs?.length],
+    deps: [mobile, tab, shopCms.show_info_sections, shopCms.fleets?.length, shopCms.faqs?.length],
   });
 
+  function navigateShop(next: ShopMobileTab) {
+    if (next === tab) return;
+    if (next === "HOME") {
+      setSearchQuery("");
+      setSelectedCategory("ALL");
+      setSavedOnly(false);
+      setSortBy("popular");
+    }
+    if (next === "ORDERS" && customer) void fetchCustomerOrders(customer);
+    setTab(next);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  const catalogVisible = !mobile || tab === "CATALOG";
   return (
     <div
       {...sceneProps}
       className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased"
     >
       {/* Unified Light-Gray ASCII Marquee Top Bar + Annual Event Ornament Banner & Scene Theme */}
-      <PublicTopExperience
-        landing
-        cmsOverride={publicCms}
-        extraAnnouncementText={
-          shopCms.announcement_enabled && shopCms.announcement_text
-            ? shopCms.announcement_text
-            : undefined
-        }
-      />
+      {catalogVisible && (
+        <PublicTopExperience
+          landing
+          cmsOverride={publicCms}
+          extraAnnouncementText={
+            shopCms.announcement_enabled && shopCms.announcement_text
+              ? shopCms.announcement_text
+              : undefined
+          }
+        />
+      )}
 
       {/* Clean Navigation Header */}
       <ShopHeader
+        mobile={mobile}
+        onHome={mobile && tab !== "HOME" ? () => navigateShop("HOME") : undefined}
+        onMobileSearchActivate={() => navigateShop("CATALOG")}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         cartItemCount={totalItems}
@@ -770,7 +801,97 @@ export default function Shop() {
         onLogoutCustomer={handleLogoutCustomer}
       />
 
-      <section ref={shopHeroRef} className="brand-banner shop-banner">
+      {mobile && tab === "HOME" && wishlist.error && (
+        <button
+          onClick={wishlist.refresh}
+          className="fixed z-30 top-20 left-4 right-4 rounded-xl bg-white p-3 shadow"
+        >
+          Gagal menyinkronkan favorit. Coba lagi
+        </button>
+      )}
+      {mobile && tab === "HOME" && (
+        <MobileSocialShopFeed
+          products={products}
+          isLoading={isLoading}
+          hasError={hasError}
+          onRetry={() => fetchProducts({ forceRefresh: true })}
+          isWishlisted={(id) => wishlist.ids.includes(id)}
+          onToggleWishlist={(p) => void wishlist.toggle(p.id)}
+          onSwipeAddWishlist={(p) => {
+            if (!wishlist.ids.includes(p.id)) void wishlist.toggle(p.id);
+          }}
+          onSwipeAddCart={(p) => {
+            const qty = Math.max(1, p.moq || 1);
+            handleAddToCart(p, qty);
+            return (
+              (cartItems.find((line) => line.product.id === p.id)?.qty || 0) + qty <=
+              p.available_qty
+            );
+          }}
+          onViewDetail={handleViewDetail}
+          onOpenCatalog={() => navigateShop("CATALOG")}
+        />
+      )}
+      {mobile && (tab === "ORDERS" || tab === "PROFILE") && (
+        <main className="p-4 pb-28 space-y-3">
+          <h1
+            className={
+              tab === "PROFILE"
+                ? "p-6 rounded-2xl bg-linear-to-br from-[#801d35] to-[#b02524] text-xl font-bold text-white mb-4"
+                : "text-2xl font-black tracking-tight mt-4 mb-6"
+            }
+          >
+            {tab === "ORDERS" ? "Pesanan saya" : customer?.customer_name || "Akun saya"}
+          </h1>
+          <div className="rounded-2xl bg-white border border-stone-200 divide-y divide-stone-100 overflow-hidden flex flex-col [&>button]:text-left [&>button]:p-4 [&>button]:font-bold [&>button]:text-sm">
+            {tab === "ORDERS" ? (
+              <>
+                {isLoadingOrders && <p className="p-4">Memuat pesanan…</p>}
+                {customerOrders.map((o) => (
+                  <button
+                    key={o.order_number}
+                    onClick={() => handleOpenTrackingWithOrder(o.order_number)}
+                  >
+                    {o.order_number} · {formatIDR(o.total_amount)}
+                    <span className="block text-xs text-stone-500 mt-1">{o.order_status}</span>
+                  </button>
+                ))}
+                <button onClick={handleOpenOrdersButton}>
+                  {customer ? "Lacak pesanan" : "Masuk untuk melihat pesanan"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() =>
+                    customer ? setIsProfileModalOpen(true) : setIsAuthModalOpen(true)
+                  }
+                >
+                  {customer ? "Edit profil" : "Masuk / Daftar"}
+                </button>
+                <button
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSelectedCategory("ALL");
+                    setSavedOnly(true);
+                    wishlist.refresh();
+                    navigateShop("CATALOG");
+                  }}
+                >
+                  Wishlist ({wishlist.ids.length})
+                </button>
+                <button onClick={() => navigateShop("ORDERS")}>Pesanan saya</button>
+                {customer && (
+                  <button className="text-[#b02524]" onClick={handleLogoutCustomer}>
+                    Keluar
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </main>
+      )}
+      <section hidden={mobile} ref={shopHeroRef} className="brand-banner shop-banner">
         <div className="brand-banner-inner">
           <div>
             <h1 className="shop-hero-stagger">{shopCms.header_title}</h1>
@@ -794,468 +915,530 @@ export default function Shop() {
       </section>
 
       {/* Main Catalog Viewport */}
-      <main className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 flex-1 w-full pb-28 md:pb-12">
-        {/* Campaign Promo Banner (CMS Controlled & Harmonized with Scene Palette) */}
-        {shopCms.promo_banner_enabled && (
-          <div
-            className={`mb-6 sm:mb-8 rounded-2xl bg-gradient-to-r ${promoBannerThemeClasses} p-5 sm:p-7 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5`}
-            style={
-              shopCms.promo_theme === "crimson" || sceneThemeActive
-                ? {
-                    background: `linear-gradient(115deg, ${activePrimaryColor} 0%, ${activeSecondaryColor} 68%, #1c1917 100%)`,
-                  }
-                : undefined
-            }
-          >
-            {shopCms.promo_mobile_image_url &&
-              /^(https:\/\/|\/(?!\/))/i.test(shopCms.promo_mobile_image_url) && (
+      {catalogVisible && (
+        <main className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 flex-1 w-full pb-28 md:pb-12">
+          {/* Campaign Promo Banner (CMS Controlled & Harmonized with Scene Palette) */}
+          {mobile && shopCms.promo_banner_enabled && !searchQuery.trim() && !savedOnly && (
+            <button
+              onClick={() => handleOpenRfqModal(null)}
+              aria-label={shopCms.promo_cta_text || "Ajukan penawaran"}
+              className="relative block w-full overflow-hidden rounded-[20px] text-left mb-4 bg-linear-to-br from-[#801d35] to-[#b02524] text-white"
+            >
+              {shopCms.promo_mobile_image_url &&
+              failedPromo !== shopCms.promo_mobile_image_url &&
+              /^(https:\/\/|\/(?!\/))/i.test(shopCms.promo_mobile_image_url) ? (
                 <img
+                  onError={() => setFailedPromo(shopCms.promo_mobile_image_url ?? null)}
+                  className="aspect-[2.6] object-contain w-full"
+                  alt={shopCms.promo_title}
                   src={shopCms.promo_mobile_image_url}
-                  alt=""
-                  className="w-full md:w-1/3 max-h-52 object-contain rounded-xl"
                 />
-              )}
-            <div className="space-y-1.5 max-w-2xl">
-              {shopCms.promo_badge && (
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/85 block">
-                  {shopCms.promo_badge}
-                </span>
-              )}
-              <h2 className="text-lg sm:text-2xl font-black tracking-tight leading-snug">
-                {shopCms.promo_title}
-              </h2>
-              <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
-                {shopCms.promo_subtitle}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleOpenRfqModal(null)}
-              className="px-5 py-3 rounded-full bg-black/30 hover:bg-black/45 border border-white/50 text-white text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-sm transition-all cursor-pointer active:scale-95"
-            >
-              <FileText className="w-4 h-4" />
-              <span>{shopCms.promo_cta_text}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Curated Project Bundles Section (CMS Controlled) */}
-        {shopCms.show_bundles && Array.isArray(shopCms.bundles) && shopCms.bundles.length > 0 && (
-          <section className="mb-8 sm:mb-10">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
-              <div>
-                <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
-                  <Package className="w-5 h-5 text-[#b02524]" />
-                  <span>{shopCms.bundles_section_title}</span>
-                </h2>
-                <p className="text-xs text-stone-500 mt-0.5">{shopCms.bundles_section_subtitle}</p>
-              </div>
-            </div>
-
-            <div
-              ref={bundlesGridRef}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-            >
-              {shopCms.bundles.map((bundle, idx) => (
-                <div
-                  key={bundle.id || idx}
-                  data-gsap-card
-                  className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-stone-500 font-semibold">{bundle.area_coverage}</span>
-                      {bundle.saving_badge && (
-                        <span className="text-emerald-700 font-extrabold">
-                          {bundle.saving_badge}
-                        </span>
-                      )}
-                    </div>
-
-                    <h3 className="text-base font-black text-stone-900 leading-snug">
-                      {bundle.name}
-                    </h3>
-
-                    <p className="text-xs font-semibold text-[#b02524]">{bundle.target_use}</p>
-
-                    <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
-                      {bundle.items_summary}
-                    </p>
-                  </div>
-
-                  <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="text-xs font-bold uppercase text-stone-600 block">
-                        Estimasi Harga Paket
-                      </span>
-                      <span className="text-base font-black text-stone-900 font-mono tabular-nums">
-                        {formatIDR(bundle.bundle_price)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectBundleForRfq(bundle)}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                    >
-                      <span>Pesan Paket</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+              ) : (
+                <div className="flex flex-col justify-center gap-2 aspect-video w-full pl-5 pr-[39%] py-4">
+                  <img
+                    className="absolute h-full w-[54%] -right-7 object-contain"
+                    src="/images/paving-single-640.webp"
+                    alt=""
+                  />
+                  <span className="truncate text-[10px] font-bold tracking-wider">
+                    {shopCms.promo_badge}
+                  </span>
+                  <strong className="text-xl leading-tight tracking-tight font-black">
+                    {shopCms.promo_title}
+                  </strong>
+                  <span className="text-xs font-bold">{shopCms.promo_cta_text} →</span>
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
-        {/* Controls Bar: Categories & Sorting */}
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
-          {/* Category Chips with smooth touch swipe */}
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto w-full md:w-auto pb-1.5 md:pb-0 scrollbar-none touch-pan-x">
-            <button
-              onClick={() => {
-                setSelectedCategory("ALL");
-                trackFilter("Kategori Produk", "Semua Produk", "SHOP");
-              }}
-              aria-pressed={selectedCategory === "ALL"}
-              className="shop-filter"
-            >
-              Semua Produk
-            </button>
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => {
-                  setSelectedCategory(cat);
-                  trackFilter("Kategori Produk", cat, "SHOP");
-                }}
-                aria-pressed={selectedCategory === cat}
-                className="shop-filter"
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-
-          {/* Sort Selector & Product Count */}
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
-            <span className="text-xs font-medium text-stone-500">
-              Menampilkan{" "}
-              <KpiCounter value={shown.length} className="font-bold font-mono text-stone-900" />{" "}
-              Produk
-            </span>
-
-            <div className="relative flex items-center">
-              <Filter className="w-3.5 h-3.5 text-stone-400 absolute left-3 pointer-events-none" />
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                aria-label="Urutkan produk"
-                className="shop-filter appearance-none px-8 max-w-full"
-              >
-                <option value="popular">Paling Populer</option>
-                <option value="price_asc">Harga: Terendah ke Tertinggi</option>
-                <option value="price_desc">Harga: Tertinggi ke Terendah</option>
-                <option value="name_asc">Nama: A ke Z</option>
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-stone-400 absolute right-3 pointer-events-none" />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleOpenRfqModal(null)}
-              title={
-                customer
-                  ? "Ajukan Penawaran Proyek (RFQ) ke Sales ERP"
-                  : "Sign In untuk Mengajukan Penawaran Proyek (RFQ)"
-              }
-              className="group shop-filter inline-flex items-center gap-2"
-            >
-              <span className="w-6 h-6 rounded-full bg-black/5 flex items-center justify-center transition-colors shrink-0">
-                <FileText className="w-3.5 h-3.5" />
-              </span>
-              <span className="tracking-tight">Ajukan RFQ Proyek</span>
-              <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" />
-            </button>
-          </div>
-        </div>
-
-        <div className="mb-4 flex items-center flex-wrap gap-2">
-          {(
-            [
-              ["grid", "Grid", LayoutGrid],
-              ["list", "Daftar", ListIcon],
-              ["feed", "Feed", GalleryVertical],
-            ] as const
-          ).map(([value, label, Icon]) => (
-            <button
-              key={value}
-              title={label}
-              aria-label={label}
-              aria-pressed={mode === value}
-              className="shop-filter"
-              onClick={() => setMode(value)}
-            >
-              <Icon size={18} />
-            </button>
-          ))}
-          <button
-            aria-pressed={savedOnly}
-            className="shop-filter inline-flex gap-2 items-center ml-auto"
-            onClick={() => {
-              setSavedOnly(!savedOnly);
-              if (!savedOnly) wishlist.refresh();
-            }}
-          >
-            <Heart size={16} /> Favorit ({wishlist.ids.length})
-          </button>
-          {wishlist.error && (
-            <button className="text-red-700 text-xs" onClick={wishlist.refresh}>
-              Gagal menyinkronkan favorit. Coba lagi
+              )}
             </button>
           )}
-        </div>
-        {/* Product Cards Grid or Simple Elegant Empty State */}
-        {isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-              <div
-                key={n}
-                className="bg-white rounded-2xl border border-stone-200/80 p-4 animate-pulse flex flex-col gap-3"
-              >
-                <div className="w-full aspect-4/3 bg-stone-100 rounded-xl" />
-                <div className="h-4 bg-stone-100 rounded w-3/4" />
-                <div className="h-3 bg-stone-100 rounded w-1/2" />
-                <div className="h-8 bg-stone-100 rounded-xl mt-auto" />
-              </div>
-            ))}
-          </div>
-        ) : hasError ? (
-          <div className="max-w-md mx-auto py-12 px-6 bg-white rounded-3xl border border-stone-200/80 shadow-xs text-center my-6">
-            <h3 className="text-lg font-bold text-stone-900 mb-2">Gagal Memuat Katalog Produk</h3>
-            <p className="text-xs text-stone-500 mb-6">
-              Terjadi kendala saat menyinkronkan data katalog dari server pabrik.
-            </p>
-            <button
-              type="button"
-              onClick={() => fetchProducts({ forceRefresh: true })}
-              className="px-5 py-2.5 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg text-xs font-bold transition-all shadow-xs inline-flex items-center gap-2 cursor-pointer"
+          {!mobile && shopCms.promo_banner_enabled && (
+            <div
+              className={`mb-6 sm:mb-8 rounded-2xl bg-gradient-to-r ${promoBannerThemeClasses} p-5 sm:p-7 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5`}
+              style={
+                shopCms.promo_theme === "crimson" || sceneThemeActive
+                  ? {
+                      background: `linear-gradient(115deg, ${activePrimaryColor} 0%, ${activeSecondaryColor} 68%, #1c1917 100%)`,
+                    }
+                  : undefined
+              }
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Coba Muat Ulang</span>
-            </button>
-          </div>
-        ) : savedOnly && !shown.length ? (
-          <p className="py-12 text-center">
-            Tidak ada favorit yang sesuai.{" "}
-            <button className="font-bold text-red-700" onClick={() => setSavedOnly(false)}>
-              Lihat katalog
-            </button>
-          </p>
-        ) : products.length === 0 ? (
-          /* Simple, Elegant, Non-Overinformative Showcase */
-          <div className="max-w-xl mx-auto py-12 px-6 sm:px-8 bg-white rounded-xl border border-stone-200/80 shadow-xs text-center my-6">
-            <div className="w-14 h-14 rounded-xl bg-red-50 text-[#b02524] flex items-center justify-center mx-auto mb-4">
-              <Sparkles className="w-6 h-6" />
-            </div>
-
-            <span className="text-[10px] font-bold text-[#b02524] uppercase tracking-widest bg-red-50 px-3 py-1 rounded-md border border-red-100 inline-block mb-3">
-              Made-to-Order &amp; Custom Fabrication
-            </span>
-
-            <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
-              Katalog Sedang Dipersiapkan
-            </h2>
-
-            <p className="text-xs sm:text-sm text-stone-500 mt-2.5 max-w-md mx-auto leading-relaxed">
-              Saat ini seluruh pemesanan material beton presisi dan fabrikasi baja dilayani secara
-              custom sesuai spesifikasi teknis dan kebutuhan proyek Anda.
-            </p>
-
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
-              <a
-                href="https://wa.me/6281111113993?text=Halo%20Paving%20Joss,%20saya%20ingin%20konsultasi%20spesifikasi%20dan%20permintaan%20penawaran%20harga%20custom."
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full sm:w-auto px-6 py-3 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 inline-flex items-center justify-center gap-2"
-              >
-                <span>Konsultasi via WhatsApp (0811-1111-3993)</span>
-              </a>
+              {shopCms.promo_mobile_image_url &&
+                /^(https:\/\/|\/(?!\/))/i.test(shopCms.promo_mobile_image_url) && (
+                  <img
+                    src={shopCms.promo_mobile_image_url}
+                    alt=""
+                    className="w-full md:w-1/3 max-h-52 object-contain rounded-xl"
+                  />
+                )}
+              <div className="space-y-1.5 max-w-2xl">
+                {shopCms.promo_badge && (
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/85 block">
+                    {shopCms.promo_badge}
+                  </span>
+                )}
+                <h2 className="text-lg sm:text-2xl font-black tracking-tight leading-snug">
+                  {shopCms.promo_title}
+                </h2>
+                <p className="text-xs sm:text-sm text-white/85 leading-relaxed">
+                  {shopCms.promo_subtitle}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => handleOpenRfqModal(null)}
-                className="group w-full sm:w-auto px-5 py-3 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl font-bold text-xs uppercase tracking-wider transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+                className="px-5 py-3 rounded-full bg-black/30 hover:bg-black/45 border border-white/50 text-white text-xs font-extrabold inline-flex items-center gap-2 shrink-0 shadow-sm transition-all cursor-pointer active:scale-95"
               >
                 <FileText className="w-4 h-4" />
-                <span>Ajukan RFQ &amp; Penawaran</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                <span>{shopCms.promo_cta_text}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          )}
 
-            <div className="mt-8 pt-6 border-t border-stone-100 flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-stone-400">
-              <span>✓ Standar Mutu SNI &amp; Teruji</span>
-              <span>•</span>
-              <span>✓ Custom Dimensi &amp; CAD</span>
-              <span>•</span>
-              <span>✓ Pengiriman Langsung ke Site</span>
-            </div>
-          </div>
-        ) : (
-          <div
-            ref={productsGridRef}
-            key={mode}
-            data-lenis-prevent={mode === "feed" ? true : undefined}
-            className={
-              mode === "grid"
-                ? "grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-5"
-                : mode === "list"
-                  ? "grid gap-3"
-                  : "mx-auto max-w-lg h-[75svh] min-h-80 snap-y snap-mandatory overflow-y-auto"
-            }
-          >
-            {shown.map((product) => (
-              <div
-                key={product.id}
-                data-gsap-card={mode === "feed" ? undefined : true}
-                className={mode === "feed" ? "snap-start snap-always h-full pb-3" : "h-full"}
-              >
-                <ProductCard
-                  mode={mode}
-                  saved={wishlist.ids.includes(product.id)}
-                  pending={wishlist.pending}
-                  toggle={() => wishlist.toggle(product.id)}
-                  product={product}
-                  onAddToCart={handleAddToCart}
-                  onViewDetail={handleViewDetail}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Delivery Fleet Guide, Quality Guarantees & FAQ Section (CMS Controlled) */}
-        {shopCms.show_info_sections && (
-          <section
-            ref={infoSectionsRef}
-            className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10"
-          >
-            {/* Fleet Guide */}
-            {Array.isArray(shopCms.fleets) && shopCms.fleets.length > 0 && (
-              <div>
-                <GsapReveal y={18} className="mb-5">
-                  <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
-                    <Truck className="w-5 h-5 text-[#b02524]" />
-                    <span>{shopCms.fleet_section_title}</span>
-                  </h2>
-                  <p className="text-xs sm:text-sm text-stone-500 mt-1">
-                    {shopCms.fleet_section_subtitle}
-                  </p>
-                </GsapReveal>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {shopCms.fleets.map((fl, i) => (
-                    <div
-                      key={fl.id || i}
-                      data-gsap-card
-                      className="bg-white rounded-2xl border border-stone-200/90 p-4 shadow-2xs space-y-2"
-                    >
-                      <h3 className="text-sm font-black text-stone-900">{fl.name}</h3>
-                      <div className="text-xs font-extrabold text-[#b02524]">
-                        Kapasitas: {fl.capacity}
-                      </div>
-                      <div className="text-xs font-semibold text-stone-700">
-                        Syarat Akses: {fl.road_access}
-                      </div>
-                      <p className="text-xs text-stone-500 leading-relaxed pt-1 border-t border-stone-100">
-                        {fl.notes}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Quality Guarantees */}
-            {Array.isArray(shopCms.quality_guarantees) && shopCms.quality_guarantees.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {shopCms.quality_guarantees.map((q, i) => (
-                  <div
-                    key={q.id || i}
-                    data-gsap-card
-                    className="bg-stone-900 text-white rounded-2xl p-5 space-y-2"
-                  >
-                    <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
-                      <ShieldCheck className="w-4 h-4 shrink-0" />
-                      <span>Jaminan Resmi Pabrik</span>
-                    </div>
-                    <h3 className="text-sm font-black text-white">{q.title}</h3>
-                    <p className="text-xs text-stone-300 leading-relaxed">{q.description}</p>
+          {/* Curated Project Bundles Section (CMS Controlled) */}
+          {shopCms.show_bundles && Array.isArray(shopCms.bundles) && shopCms.bundles.length > 0 && (
+            <section className="mb-3 md:mb-10">
+              {mobile && (
+                <button
+                  type="button"
+                  className="flex items-center justify-between text-left text-sm font-bold min-h-11 w-full"
+                  aria-expanded={bundlesOpen}
+                  onClick={() => setBundlesOpen(!bundlesOpen)}
+                >
+                  {shopCms.bundles_section_title}
+                  <ChevronDown className={bundlesOpen ? "rotate-180" : ""} size={16} />
+                </button>
+              )}
+              <div hidden={mobile && !bundlesOpen}>
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+                  <div>
+                    <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
+                      <Package className="w-5 h-5 text-[#b02524]" />
+                      <span>{shopCms.bundles_section_title}</span>
+                    </h2>
+                    <p className="text-xs text-stone-500 mt-0.5">
+                      {shopCms.bundles_section_subtitle}
+                    </p>
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
 
-            {/* FAQs */}
-            {Array.isArray(shopCms.faqs) && shopCms.faqs.length > 0 && (
-              <div>
-                <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2 mb-4">
-                  <HelpCircle className="w-5 h-5 text-[#b02524]" />
-                  <span>Informasi &amp; Tanya Jawab Pembelian (FAQ)</span>
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {shopCms.faqs.map((faq, i) => (
+                <div
+                  ref={bundlesGridRef}
+                  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                >
+                  {shopCms.bundles.map((bundle, idx) => (
                     <div
-                      key={faq.id || i}
+                      key={bundle.id || idx}
                       data-gsap-card
-                      className="bg-white rounded-2xl border border-stone-200/90 p-5 space-y-1.5 shadow-2xs"
+                      className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
                     >
-                      <h3 className="text-sm font-black text-stone-900">{faq.question}</h3>
-                      <p className="text-xs text-stone-600 leading-relaxed">{faq.answer}</p>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-stone-500 font-semibold">
+                            {bundle.area_coverage}
+                          </span>
+                          {bundle.saving_badge && (
+                            <span className="text-emerald-700 font-extrabold">
+                              {bundle.saving_badge}
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="text-base font-black text-stone-900 leading-snug">
+                          {bundle.name}
+                        </h3>
+
+                        <p className="text-xs font-semibold text-[#b02524]">{bundle.target_use}</p>
+
+                        <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
+                          {bundle.items_summary}
+                        </p>
+                      </div>
+
+                      <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold uppercase text-stone-600 block">
+                            Estimasi Harga Paket
+                          </span>
+                          <span className="text-base font-black text-stone-900 font-mono tabular-nums">
+                            {formatIDR(bundle.bundle_price)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectBundleForRfq(bundle)}
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                        >
+                          <span>Pesan Paket</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
-            )}
-          </section>
-        )}
-      </main>
+            </section>
+          )}
+          {/* Controls Bar: Categories & Sorting */}
+          <div className="shop-catalog-filters flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
+            {/* Category Chips with smooth touch swipe */}
+            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto w-full md:w-auto pb-1.5 md:pb-0 scrollbar-none touch-pan-x">
+              <button
+                onClick={() => {
+                  setSelectedCategory("ALL");
+                  trackFilter("Kategori Produk", "Semua Produk", "SHOP");
+                }}
+                aria-pressed={selectedCategory === "ALL"}
+                className="shop-filter"
+              >
+                {mobile ? "Semua" : "Semua Produk"}
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    trackFilter("Kategori Produk", cat, "SHOP");
+                  }}
+                  aria-pressed={selectedCategory === cat}
+                  className="shop-filter"
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
 
-      {/* Mobile Floating Sticky Cart Bar (Easy checkout navigation on responsive mobile) */}
-      {totalItems > 0 && (
-        <div className="md:hidden fixed bottom-4 left-3 right-3 z-30 animate-in slide-in-from-bottom-3 duration-200">
-          <div className="bg-stone-950/95 backdrop-blur-md text-white rounded-2xl p-3 shadow-2xl border border-stone-800/90 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="relative w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-4 h-4 text-white" />
-                <span className="absolute -top-1 -right-1 bg-[#b02524] text-white text-[10px] font-black font-mono tabular-nums w-4 h-4 rounded-full flex items-center justify-center">
-                  {totalItems > 99 ? "99+" : totalItems}
-                </span>
+            {mobile && (
+              <div className="flex items-center justify-between w-full">
+                <h2 className="text-xl font-extrabold tracking-tight">Katalog</h2>
+                <button
+                  className="size-11 grid place-items-center"
+                  aria-label={mode === "list" ? "Tampilan grid" : "Tampilan daftar"}
+                  onClick={() => setMode(mode === "list" ? "grid" : "list")}
+                >
+                  {mode === "list" ? <LayoutGrid size={20} /> : <ListIcon size={20} />}
+                </button>
               </div>
-              <div className="min-w-0">
-                <div className="text-[11px] text-stone-300 font-medium truncate">
-                  <span className="font-mono tabular-nums font-bold">{totalItems}</span> barang di
-                  keranjang
+            )}
+            {/* Sort Selector & Product Count */}
+            <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
+              <span className="hidden md:inline text-xs font-medium text-stone-500">
+                Menampilkan{" "}
+                <KpiCounter value={shown.length} className="font-bold font-mono text-stone-900" />{" "}
+                Produk
+              </span>
+
+              <div className="relative flex items-center">
+                <Filter className="w-3.5 h-3.5 text-stone-400 absolute left-3 pointer-events-none" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  aria-label="Urutkan produk"
+                  className="shop-filter appearance-none px-8 max-w-full"
+                >
+                  <option value="popular">Unggulan</option>
+                  <option value="price_asc">Termurah</option>
+                  <option value="price_desc">Termahal</option>
+                  <option value="name_asc">Nama: A ke Z</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-stone-400 absolute right-3 pointer-events-none" />
+              </div>
+
+              {mobile && (
+                <button
+                  type="button"
+                  aria-pressed={mode === "feed"}
+                  onClick={() => setMode(mode === "feed" ? "grid" : "feed")}
+                  className="text-sm min-h-11 px-3 text-[#b02524] font-bold"
+                >
+                  {mode === "feed" ? "Grid" : "Jelajah"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleOpenRfqModal(null)}
+                title={
+                  customer
+                    ? "Ajukan Penawaran Proyek (RFQ) ke Sales ERP"
+                    : "Sign In untuk Mengajukan Penawaran Proyek (RFQ)"
+                }
+                className="group shop-filter hidden md:inline-flex items-center gap-2"
+              >
+                <span className="w-6 h-6 rounded-full bg-black/5 flex items-center justify-center transition-colors shrink-0">
+                  <FileText className="w-3.5 h-3.5" />
+                </span>
+                <span className="tracking-tight">Ajukan RFQ Proyek</span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mb-4 flex items-center flex-wrap gap-2">
+            {mobile && (
+              <>
+                <span className="text-sm font-bold">{shown.length} produk</span>
+                <button
+                  className="text-sm font-bold text-[#b02524] px-2 min-h-11"
+                  onClick={() => handleOpenRfqModal(null)}
+                >
+                  RFQ
+                </button>
+              </>
+            )}
+            {(
+              [
+                ["grid", "Grid", LayoutGrid],
+                ["list", "Daftar", ListIcon],
+                ["feed", "Feed", GalleryVertical],
+              ] as const
+            ).map(([value, label, Icon]) => (
+              <button
+                hidden={mobile}
+                key={value}
+                title={label}
+                aria-label={label}
+                aria-pressed={mode === value}
+                className="shop-filter"
+                onClick={() => setMode(mode === "feed" && value === "feed" ? "grid" : value)}
+              >
+                <Icon size={18} />
+              </button>
+            ))}
+            <button
+              aria-pressed={savedOnly}
+              className="shop-filter inline-flex gap-2 items-center ml-auto"
+              onClick={() => {
+                setSavedOnly(!savedOnly);
+                if (!savedOnly) wishlist.refresh();
+              }}
+            >
+              <Heart size={16} /> Favorit ({wishlist.ids.length})
+            </button>
+            {wishlist.error && (
+              <button className="text-red-700 text-xs" onClick={wishlist.refresh}>
+                Gagal menyinkronkan favorit. Coba lagi
+              </button>
+            )}
+          </div>
+          {/* Product Cards Grid or Simple Elegant Empty State */}
+          {isLoading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <div
+                  key={n}
+                  className="bg-white rounded-2xl border border-stone-200/80 p-4 animate-pulse flex flex-col gap-3"
+                >
+                  <div className="w-full aspect-4/3 bg-stone-100 rounded-xl" />
+                  <div className="h-4 bg-stone-100 rounded w-3/4" />
+                  <div className="h-3 bg-stone-100 rounded w-1/2" />
+                  <div className="h-8 bg-stone-100 rounded-xl mt-auto" />
                 </div>
-                <div className="text-sm font-black font-mono tabular-nums text-white tracking-tight">
-                  {formatIDR(subtotal)}
-                </div>
+              ))}
+            </div>
+          ) : hasError ? (
+            <div className="max-w-md mx-auto py-12 px-6 bg-white rounded-3xl border border-stone-200/80 shadow-xs text-center my-6">
+              <h3 className="text-lg font-bold text-stone-900 mb-2">Gagal Memuat Katalog Produk</h3>
+              <p className="text-xs text-stone-500 mb-6">
+                Terjadi kendala saat menyinkronkan data katalog dari server pabrik.
+              </p>
+              <button
+                type="button"
+                onClick={() => fetchProducts({ forceRefresh: true })}
+                className="px-5 py-2.5 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg text-xs font-bold transition-all shadow-xs inline-flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Coba Muat Ulang</span>
+              </button>
+            </div>
+          ) : savedOnly && !shown.length ? (
+            <p className="py-12 text-center">
+              Tidak ada favorit yang sesuai.{" "}
+              <button className="font-bold text-red-700" onClick={() => setSavedOnly(false)}>
+                Lihat katalog
+              </button>
+            </p>
+          ) : products.length === 0 ? (
+            /* Simple, Elegant, Non-Overinformative Showcase */
+            <div className="max-w-xl mx-auto py-12 px-6 sm:px-8 bg-white rounded-xl border border-stone-200/80 shadow-xs text-center my-6">
+              <div className="w-14 h-14 rounded-xl bg-red-50 text-[#b02524] flex items-center justify-center mx-auto mb-4">
+                <Sparkles className="w-6 h-6" />
+              </div>
+
+              <span className="text-[10px] font-bold text-[#b02524] uppercase tracking-widest bg-red-50 px-3 py-1 rounded-md border border-red-100 inline-block mb-3">
+                Made-to-Order &amp; Custom Fabrication
+              </span>
+
+              <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
+                Katalog Sedang Dipersiapkan
+              </h2>
+
+              <p className="text-xs sm:text-sm text-stone-500 mt-2.5 max-w-md mx-auto leading-relaxed">
+                Saat ini seluruh pemesanan material beton presisi dan fabrikasi baja dilayani secara
+                custom sesuai spesifikasi teknis dan kebutuhan proyek Anda.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
+                <a
+                  href="https://wa.me/6281111113993?text=Halo%20Paving%20Joss,%20saya%20ingin%20konsultasi%20spesifikasi%20dan%20permintaan%20penawaran%20harga%20custom."
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto px-6 py-3 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 inline-flex items-center justify-center gap-2"
+                >
+                  <span>Konsultasi via WhatsApp (0811-1111-3993)</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleOpenRfqModal(null)}
+                  className="group w-full sm:w-auto px-5 py-3 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl font-bold text-xs uppercase tracking-wider transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Ajukan RFQ &amp; Penawaran</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </button>
+              </div>
+
+              <div className="mt-8 pt-6 border-t border-stone-100 flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-stone-400">
+                <span>✓ Standar Mutu SNI &amp; Teruji</span>
+                <span>•</span>
+                <span>✓ Custom Dimensi &amp; CAD</span>
+                <span>•</span>
+                <span>✓ Pengiriman Langsung ke Site</span>
               </div>
             </div>
-            <button
-              onClick={() => setIsCartOpen(true)}
-              className="py-2.5 px-3.5 rounded-xl bg-[#b02524] hover:bg-red-700 active:scale-95 text-white font-bold text-xs flex items-center gap-1.5 shrink-0 shadow-sm transition-transform cursor-pointer touch-manipulation"
-              aria-label="Lihat Keranjang Belanja"
+          ) : (
+            <div
+              ref={productsGridRef}
+              key={mode}
+              data-lenis-prevent={mode === "feed" ? true : undefined}
+              className={
+                mode === "grid"
+                  ? "grid grid-cols-2 min-[348px]:grid-cols-3 gap-2.5 md:gap-5"
+                  : mode === "list"
+                    ? "grid gap-3"
+                    : "mx-auto max-w-lg h-[75svh] min-h-80 snap-y snap-mandatory overflow-y-auto"
+              }
             >
-              <span>Keranjang</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
+              {shown.map((product) => (
+                <div
+                  key={product.id}
+                  data-gsap-card={mode === "feed" ? undefined : true}
+                  className={mode === "feed" ? "snap-start snap-always h-full pb-3" : "h-full"}
+                >
+                  <ProductCard
+                    mode={mode}
+                    saved={wishlist.ids.includes(product.id)}
+                    pending={wishlist.pending}
+                    toggle={() => wishlist.toggle(product.id)}
+                    product={product}
+                    onAddToCart={handleAddToCart}
+                    onViewDetail={handleViewDetail}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Delivery Fleet Guide, Quality Guarantees & FAQ Section (CMS Controlled) */}
+          {shopCms.show_info_sections && (
+            <section
+              ref={infoSectionsRef}
+              className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10"
+            >
+              {/* Fleet Guide */}
+              {Array.isArray(shopCms.fleets) && shopCms.fleets.length > 0 && (
+                <div>
+                  <GsapReveal y={18} className="mb-5">
+                    <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
+                      <Truck className="w-5 h-5 text-[#b02524]" />
+                      <span>{shopCms.fleet_section_title}</span>
+                    </h2>
+                    <p className="text-xs sm:text-sm text-stone-500 mt-1">
+                      {shopCms.fleet_section_subtitle}
+                    </p>
+                  </GsapReveal>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {shopCms.fleets.map((fl, i) => (
+                      <div
+                        key={fl.id || i}
+                        data-gsap-card
+                        className="bg-white rounded-2xl border border-stone-200/90 p-4 shadow-2xs space-y-2"
+                      >
+                        <h3 className="text-sm font-black text-stone-900">{fl.name}</h3>
+                        <div className="text-xs font-extrabold text-[#b02524]">
+                          Kapasitas: {fl.capacity}
+                        </div>
+                        <div className="text-xs font-semibold text-stone-700">
+                          Syarat Akses: {fl.road_access}
+                        </div>
+                        <p className="text-xs text-stone-500 leading-relaxed pt-1 border-t border-stone-100">
+                          {fl.notes}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Quality Guarantees */}
+              {Array.isArray(shopCms.quality_guarantees) &&
+                shopCms.quality_guarantees.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {shopCms.quality_guarantees.map((q, i) => (
+                      <div
+                        key={q.id || i}
+                        data-gsap-card
+                        className="bg-stone-900 text-white rounded-2xl p-5 space-y-2"
+                      >
+                        <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>Jaminan Resmi Pabrik</span>
+                        </div>
+                        <h3 className="text-sm font-black text-white">{q.title}</h3>
+                        <p className="text-xs text-stone-300 leading-relaxed">{q.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+              {/* FAQs */}
+              {Array.isArray(shopCms.faqs) && shopCms.faqs.length > 0 && (
+                <div>
+                  <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2 mb-4">
+                    <HelpCircle className="w-5 h-5 text-[#b02524]" />
+                    <span>Informasi &amp; Tanya Jawab Pembelian (FAQ)</span>
+                  </h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {shopCms.faqs.map((faq, i) => (
+                      <div
+                        key={faq.id || i}
+                        data-gsap-card
+                        className="bg-white rounded-2xl border border-stone-200/90 p-5 space-y-1.5 shadow-2xs"
+                      >
+                        <h3 className="text-sm font-black text-stone-900">{faq.question}</h3>
+                        <p className="text-xs text-stone-600 leading-relaxed">{faq.answer}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </main>
+      )}
+      {mobile ? (
+        <ShopMobileBottomNav
+          activeTab={tab}
+          onSelectTab={navigateShop}
+          orderCount={customerOrders.length}
+          wishlistCount={wishlist.ids.length}
+          isAuthenticated={!!customer}
+        />
+      ) : (
+        <div className="mt-16">
+          <PublicFooter />
         </div>
       )}
-
-      {/* Footer */}
-      <div className="mt-16">
-        <PublicFooter />
-      </div>
 
       {/* Contact Sales & Direct B2B Project RFQ Window (Connected to Sales Quotations ERP) */}
       <StorefrontRfqModal
@@ -1297,16 +1480,32 @@ export default function Shop() {
         }}
       >
         {selectedProduct && (
-          <ProductReviews
-            key={selectedProduct.id + "-" + customer?.id}
-            id={selectedProduct.id}
-            signedIn={!!customer}
-            login={() => {
-              setSelectedProduct(null);
-              setIsAuthModalOpen(true);
-            }}
-            refresh={() => void fetchProductsRef.current?.({ forceRefresh: true })}
-          />
+          <>
+            <button
+              className="md:hidden flex items-center justify-center w-full rounded-xl py-3 gap-2 border border-stone-200 text-sm font-bold text-[#b02524]"
+              disabled={wishlist.pending}
+              aria-pressed={wishlist.ids.includes(selectedProduct.id)}
+              onClick={() => wishlist.toggle(selectedProduct.id)}
+            >
+              <Heart
+                size={17}
+                fill={wishlist.ids.includes(selectedProduct.id) ? "currentColor" : "none"}
+              />
+              {wishlist.ids.includes(selectedProduct.id)
+                ? "Hapus dari wishlist"
+                : "Simpan ke wishlist"}
+            </button>
+            <ProductReviews
+              key={selectedProduct.id + "-" + customer?.id}
+              id={selectedProduct.id}
+              signedIn={!!customer}
+              login={() => {
+                setSelectedProduct(null);
+                setIsAuthModalOpen(true);
+              }}
+              refresh={() => void fetchProductsRef.current?.({ forceRefresh: true })}
+            />
+          </>
         )}
       </ProductDetailModal>
 
@@ -1347,7 +1546,6 @@ export default function Shop() {
       <OrderSuccessModal
         orderData={lastPlacedOrder}
         onClose={() => {
-          setIsSuccessOpen(false);
           setLastPlacedOrder(null);
         }}
         onTrackOrder={handleOpenTrackingWithOrder}

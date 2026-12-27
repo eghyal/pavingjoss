@@ -1,5 +1,11 @@
-import React, { useState } from "react";
-import { ANNUAL_EVENT_PRESETS, eventTemplate, type PublicCmsConfig } from "@/constants/cmsDefaults";
+import React, { useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
+import {
+  ANNUAL_EVENT_PRESETS,
+  EVENT_ARTWORK,
+  eventTemplate,
+  type PublicCmsConfig,
+} from "@/constants/cmsDefaults";
 import "./annualEvent.css";
 
 export function AnnualEventBanner({ cms }: { cms: PublicCmsConfig }) {
@@ -9,16 +15,16 @@ export function AnnualEventBanner({ cms }: { cms: PublicCmsConfig }) {
 
 function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
   const [failed, setFailed] = useState(false);
-  const [compact, setCompact] = useState(false);
+  const [tiles, setTiles] = useState(1);
+  const viewer = useRef<HTMLDialogElement>(null);
   const template = eventTemplate(url);
   const originalName =
     template && ANNUAL_EVENT_PRESETS.find((p) => p.ornament_svg_data_url === url)?.event_name;
-  const fit = template ? "template" : cms.event_ornament_fit;
-  const label = cms.event_name?.trim() || "Paving Joss";
-  const position =
-    fit === "contain" ? "center" : `${cms.event_ornament_pos_x}% ${cms.event_ornament_pos_y}%`;
-  const repeat = fit === "repeat-x";
-  const caption = compact && fit === "contain" && !!cms.event_name?.trim();
+  const name = cms.event_name?.trim();
+  const label = name || "Paving Joss";
+  const repeat = !template && cms.event_ornament_fit === "repeat-x";
+  const fit = template ? "template" : repeat ? "repeat-x" : "contain";
+
   return (
     <div className="event-frame">
       <div className="event-ornament" data-fit={fit} data-failed={failed || undefined}>
@@ -26,48 +32,76 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
           <>
             <img className="event-pattern" src={template.pattern} alt="" />
             <div className="event-copy">
-              <strong>
-                {cms.event_name && cms.event_name !== originalName
-                  ? cms.event_name
-                  : template.title}
-              </strong>
+              <strong>{name && name !== originalName ? name : template.title}</strong>
               <span>{template.subtitle}</span>
             </div>
           </>
         ) : failed ? (
           <strong className="event-caption">{label}</strong>
         ) : (
-          <>
+          <div className={repeat ? "event-repeat" : "event-artwork"}>
             <img
-              alt={caption ? "" : label}
+              alt={label}
               src={url}
+              width={EVENT_ARTWORK.width}
+              height={EVENT_ARTWORK.height}
+              fetchPriority="high"
               draggable={false}
-              className={repeat ? "event-probe" : "event-image"}
-              onLoad={(e) =>
-                setCompact(e.currentTarget.naturalWidth < 4 * e.currentTarget.naturalHeight)
-              }
+              className="event-image"
+              onLoad={({ currentTarget: image }) => {
+                if (!image.naturalWidth || !image.naturalHeight) return;
+                // Repeat whole tiles only. The last tile must not be clipped.
+                const count =
+                  (EVENT_ARTWORK.width * image.naturalHeight) /
+                  (EVENT_ARTWORK.height * image.naturalWidth);
+                setTiles(Math.max(1, Math.min(32, Math.floor(count))));
+              }}
               onError={() => setFailed(true)}
-              style={{ objectFit: fit === "cover" ? "cover" : "contain", objectPosition: position }}
             />
-            {repeat && (
-              <div
-                className="event-repeat"
-                aria-hidden="true"
-                style={{
-                  backgroundImage: `url(${JSON.stringify(url)})`,
-                  backgroundPosition: position,
-                }}
-              />
-            )}
-            {!caption && fit === "contain" && cms.event_name && (
-              <span className="event-mobile-name" aria-hidden="true">
-                {label}
-              </span>
-            )}
-            {caption && <strong className="event-caption">{label}</strong>}
-          </>
+            {repeat &&
+              Array.from({ length: tiles - 1 }, (_, index) => (
+                <img key={index} className="event-image" src={url} alt="" draggable={false} />
+              ))}
+          </div>
         )}
       </div>
+      {!failed && !template && !repeat && (
+        <>
+          <div className="event-edge" aria-hidden="true">
+            <img src={url} alt="" />
+          </div>
+          <button
+            type="button"
+            className="event-enlarge"
+            aria-haspopup="dialog"
+            onClick={() => {
+              const dialog = viewer.current;
+              if (!dialog) return;
+              dialog.showModal();
+              dialog.querySelector("section")?.scrollTo(0, 0);
+            }}
+          >
+            <span>Perbesar banner</span>
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+          <dialog ref={viewer} className="event-viewer" aria-label={label} data-lenis-prevent="">
+            <div>
+              <strong>{label}</strong>
+              <button
+                type="button"
+                aria-label="Tutup gambar"
+                onClick={() => viewer.current?.close()}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <section tabIndex={0} aria-label="Geser untuk melihat detail gambar">
+              <img loading="lazy" src={url} alt={label} />
+            </section>
+            <p>Geser untuk melihat detail gambar</p>
+          </dialog>
+        </>
+      )}
     </div>
   );
 }

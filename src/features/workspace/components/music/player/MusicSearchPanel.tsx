@@ -7,7 +7,7 @@ import { cn } from "@/utils/format";
 import { formatTrackTime, type MusicTrack } from "@/features/workspace/components/music/musicTypes";
 import { TrackThumbnail } from "./MusicSharedUI";
 
-const TRENDING_PRESET_LABEL = "Curated Library";
+const TRENDING_PRESET_LABEL = "Trending Now";
 const PRESET_QUERIES = [TRENDING_PRESET_LABEL, "Lofi Hip Hop", "Jazz Coffee", "Acoustic Focus"];
 
 interface MusicSearchPanelProps {
@@ -243,7 +243,7 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
               }}
               placeholder={
                 isHost
-                  ? "Search the music library…"
+                  ? "Search songs or paste a YouTube link…"
                   : `Host (${hostDisplayLabel}) controls playback & queue`
               }
               aria-autocomplete="list"
@@ -441,8 +441,8 @@ export const MusicSearchPanel = memo(function MusicSearchPanel({
         ) : searchResults.length === 0 ? (
           <div className="h-full px-4 flex items-center justify-center text-center text-[11px] text-stone-500 dark:text-stone-400">
             {hasSearched
-              ? "No library tracks matched this search."
-              : "Search by title, artist or genre. Ask your ERP administrator to add tracks if the library is empty."}
+              ? "No matching tracks. Try another title or a YouTube link."
+              : "Search by title or artist, or paste a YouTube link."}
           </div>
         ) : (
           searchResults.map((item) => {

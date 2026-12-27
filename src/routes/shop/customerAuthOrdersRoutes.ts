@@ -666,13 +666,14 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
   });
 
   shopRouter.get("/api/shop/customer-orders", (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     try {
       const authSession = resolveAuthenticatedShopCustomer(db, extractShopCustomerToken(req));
       if (!authSession) {
         return res.status(401).json({
           success: false,
           code: "SESSION_REQUIRED",
-          error: "Masuk dengan akun terverifikasi OTP untuk melihat daftar pesanan Anda.",
+          error: "Masuk untuk melihat daftar pesanan Anda.",
         });
       }
 

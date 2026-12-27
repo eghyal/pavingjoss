@@ -1,5 +1,4 @@
 import {AnnualEventBanner} from "@/shared/layouts/AnnualEventBanner";
-import {eventTemplate} from "@/constants/cmsDefaults";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Globe,
@@ -19,15 +18,14 @@ import {
   Calendar,
   Image as ImageIcon,
   Wand2,
-  Move,
-  Crosshair,
-  SlidersHorizontal,
 } from "lucide-react";
 import { cn } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/shared/contexts/ToastContext";
 import {
   ANNUAL_EVENT_PRESETS,
+  EVENT_ARTWORK,
+  eventTemplate,
   AnnualEventPreset,
   DEFAULT_PUBLIC_CMS,
   extractScenePaletteFromImage,
@@ -71,81 +69,6 @@ export default function PublicCmsAdmin() {
   } | null>(null);
   const [activeTab, setActiveTab] = useState<CmsSectionTab>("visibility");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const ornamentContainerRef = useRef<HTMLDivElement | null>(null);
-  const [isDraggingOrnament, setIsDraggingOrnament] = useState(false);
-  const [dragStart, setDragStart] = useState<{
-    clientX: number;
-    clientY: number;
-    posX: number;
-    posY: number;
-  } | null>(null);
-
-  const handleOrnamentPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!cms.event_ornament_url || eventTemplate(cms.event_ornament_url) || cms.event_ornament_fit !== "cover") return;
-    if (e.button !== 0) return;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    setIsDraggingOrnament(true);
-    setDragStart({
-      clientX: e.clientX,
-      clientY: e.clientY,
-      posX: typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50,
-      posY: typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50,
-    });
-  };
-
-  const handleOrnamentPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingOrnament || !dragStart || !ornamentContainerRef.current) return;
-    const rect = ornamentContainerRef.current.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
-    const deltaX = e.clientX - dragStart.clientX;
-    const deltaY = e.clientY - dragStart.clientY;
-
-    // Direct physical manipulation:
-    // Dragging cursor UP moves image up, revealing bottom -> Y coordinate increases towards 100%.
-    // Dragging cursor DOWN moves image down, revealing top -> Y coordinate decreases towards 0%.
-    const image = ornamentContainerRef.current.querySelector("img");
-    if (!image?.naturalWidth || !image.naturalHeight) return;
-    const scale = Math.max(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
-    const dx = scale * image.naturalWidth - rect.width;
-    const dy = scale * image.naturalHeight - rect.height;
-    const rawX = dragStart.posX - (dx > 1 ? 100 * deltaX / dx : 0);
-    const rawY = dragStart.posY - (dy > 1 ? 100 * deltaY / dy : 0);
-
-    const nextX = Math.round(Math.max(0, Math.min(100, rawX)));
-    const nextY = Math.round(Math.max(0, Math.min(100, rawY)));
-
-    setCms((prev) => ({
-      ...prev,
-      event_ornament_pos_x: nextX,
-      event_ornament_pos_y: nextY,
-    }));
-  };
-
-  const handleOrnamentPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isDraggingOrnament) {
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      setIsDraggingOrnament(false);
-      setDragStart(null);
-    }
-  };
-
-  const handleResetOrnamentPosition = () => {
-    setCms((prev) => ({
-      ...prev,
-      event_ornament_pos_x: 50,
-      event_ornament_pos_y: 50,
-    }));
-  };
-
   const loadCms = async () => {
     setLoading(true);
     try {
@@ -235,21 +158,24 @@ export default function PublicCmsAdmin() {
       });
       const palette = await extractScenePaletteFromImage(url);
       if(version !== artworkVersion.current) return;
-      if(file.type !== "image/svg+xml" && Math.max(palette.width,palette.height)>1920){
+      const scale = file.type === "image/svg+xml"
+        ? 1 : Math.min(1, EVENT_ARTWORK.width / Math.max(palette.width, palette.height));
+      const width = Math.max(1, Math.round(palette.width * scale));
+      const height = Math.max(1, Math.round(palette.height * scale));
+      if (scale < 1) {
         const image = new Image();
         image.src = url;
         await image.decode();
-        const scale = 1920/Math.max(image.naturalWidth,image.naturalHeight);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
-        canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext("2d");
         if(!ctx) throw new Error("Image processing unavailable");
         ctx.drawImage(image,0,0,canvas.width,canvas.height);
         url = canvas.toDataURL("image/webp",.88);
       }
       if(version !== artworkVersion.current) return;
-      setDetectedDimensions({width:palette.width,height:palette.height});
+      setDetectedDimensions({ width, height });
       setCms(prev=>({...prev,event_enabled:true,event_ornament_url:url,
         event_ornament_fit:"contain", event_ornament_pos_x:50,event_ornament_pos_y:50,
         event_primary_color:palette.primary,event_secondary_color:palette.secondary,
@@ -295,7 +221,7 @@ export default function PublicCmsAdmin() {
 
   const applyAnnualEventPreset = (preset: AnnualEventPreset) => {
     artworkVersion.current++; setExtractingPalette(false);
-    setDetectedDimensions({ width: 1920, height: 120 });
+    setDetectedDimensions({ ...EVENT_ARTWORK });
     setCms((prev) => ({
       ...prev,
       event_enabled: true,
@@ -309,7 +235,7 @@ export default function PublicCmsAdmin() {
       announcement_ascii_style: preset.ascii_style,
     }));
     showToast(
-      `Applied '${preset.label}' ornament banner (1920×120px) and scene palette!`,
+      `Applied '${preset.label}' ornament banner (1920×240px) and scene palette!`,
       "success",
     );
   };
@@ -397,7 +323,7 @@ export default function PublicCmsAdmin() {
 
   const { eventActive: eventCurrentlyActive, sceneProps } = usePublicScene(cms);
   const presetArtwork = eventTemplate(cms.event_ornament_url);
-  const canCrop = !presetArtwork && cms.event_ornament_fit === "cover";
+
 
   return (
     <div className="space-y-6 pb-16">
@@ -714,7 +640,7 @@ export default function PublicCmsAdmin() {
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5">
                         <Wand2 className="w-3.5 h-3.5 text-stone-600" />
-                        <span>Responsive event templates · 1920 × 120 px</span>
+                        <span>Responsive event templates · 1920 × 240 px</span>
                       </label>
                       <span className="text-[11px] text-stone-400">
                         Click any preset to load banner &amp; palette
@@ -763,11 +689,20 @@ export default function PublicCmsAdmin() {
                         <span>Upload Custom Ornament Banner Image</span>
                       </h3>
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 text-amber-900 border border-amber-200/90 text-[11px] font-mono font-bold">
-                        Suggested Resolution: 1920 × 120 px (16:1)
+                        Suggested Resolution: 1920 × 240 px (8:1)
                       </span>
                     </div>
 
                     <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Upload an event banner"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          fileInputRef.current?.click();
+                        }
+                      }}
                       onClick={() => fileInputRef.current?.click()}
                       className="border-2 border-dashed border-stone-300 hover:border-stone-500 rounded-xl p-5 bg-stone-50/70 hover:bg-stone-50 transition-all cursor-pointer text-center space-y-2"
                     >
@@ -786,14 +721,14 @@ export default function PublicCmsAdmin() {
                           Click to upload ornament banner file
                         </p>
                         <p className="text-[11px] text-stone-500 mt-0.5">
-                          Recommended size: <strong className="font-mono text-stone-800">1920 × 120 px</strong> · PNG, WebP, SVG, JPG · Auto-extracts scene color palette on upload
+                          Recommended size: <strong className="font-mono text-stone-800">1920 × 240 px</strong> · PNG, WebP, SVG, JPG · Auto-extracts scene color palette on upload
                         </p>
                       </div>
                       {detectedDimensions && (
                         <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono font-semibold">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>
-                            Uploaded Resolution: {detectedDimensions.width} × {detectedDimensions.height} px
+                            Banner size: {detectedDimensions.width} × {detectedDimensions.height} px
                           </span>
                         </div>
                       )}
@@ -806,25 +741,8 @@ export default function PublicCmsAdmin() {
                             <span className="font-semibold text-stone-700">
                               Current Ornament Banner Preview:
                             </span>
-                            {canCrop && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-mono text-[10px] font-bold border border-stone-200">
-                                <Crosshair className="w-2.5 h-2.5 text-stone-500" />
-                                X: {typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}% · Y: {typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}%
-                              </span>
-                            )}
                           </div>
                           <div className="flex items-center gap-3">
-                            {canCrop && (
-                              <button
-                                type="button"
-                                onClick={handleResetOrnamentPosition}
-                                className="text-stone-600 hover:text-stone-900 font-bold inline-flex items-center gap-1 transition-colors"
-                                title="Reset image focus to center (50%, 50%)"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>Reset Position</span>
-                              </button>
-                            )}
                             <Button
                               type="button"
                               variant="danger_soft"
@@ -844,118 +762,20 @@ export default function PublicCmsAdmin() {
                           </div>
                         </div>
 
-                        <div {...sceneProps}
-                          ref={ornamentContainerRef}
-                          onPointerDown={handleOrnamentPointerDown}
-                          onPointerMove={handleOrnamentPointerMove}
-                          onPointerUp={handleOrnamentPointerUp}
-                          onPointerCancel={handleOrnamentPointerUp}
-                          className={cn("relative rounded-xl overflow-hidden select-none",canCrop && "touch-none cursor-grab active:cursor-grabbing")}>
-                          <AnnualEventBanner cms={cms}/>
-                          {/* Rule of Thirds Alignment Overlay when in Cover Mode */}
-                          {canCrop && (
-                            <div
-                              className={cn(
-                                "pointer-events-none absolute inset-0 transition-opacity duration-150",
-                                isDraggingOrnament ? "opacity-100" : "opacity-0 hover:opacity-100",
-                              )}
-                            >
-                              <div className="absolute inset-x-0 top-1/3 border-b border-white/40 border-dashed" />
-                              <div className="absolute inset-x-0 top-2/3 border-b border-white/40 border-dashed" />
-                              <div className="absolute inset-y-0 left-1/3 border-r border-white/40 border-dashed" />
-                              <div className="absolute inset-y-0 left-2/3 border-r border-white/40 border-dashed" />
-                            </div>
-                          )}
-
-                          {/* Floating instruction tooltip */}
-                          {canCrop && (
-                            <div className="absolute top-2 left-2 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-stone-900/85 backdrop-blur-md text-white text-[10px] font-bold shadow-sm z-20">
-                              <Move className="w-3 h-3 text-amber-300 shrink-0" />
-                              <span>{isDraggingOrnament ? "Repositioning..." : "Drag to reposition"}</span>
-                            </div>
-                          )}
+                        <div {...sceneProps} className="overflow-hidden">
+                          <AnnualEventBanner cms={cms} />
                         </div>
-
-                        {/* Secondary Precision Sliders & Instant Presets */}
-                        {canCrop && (
-                          <div className="p-3 rounded-xl bg-stone-50 border border-stone-200/90 space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold text-stone-700 flex items-center gap-1.5">
-                                <SlidersHorizontal className="w-3.5 h-3.5 text-stone-600" />
-                                Precision Controls: Vertical &amp; Horizontal Focus for cropped artwork
+                        <p className="text-xs text-stone-600">
+                          {presetArtwork ? "Text adapts to the screen width." :
+                            cms.event_ornament_fit === "repeat-x" ? "Only complete tiles are repeated. Use this for decorative patterns." :
+                            "The full image stays visible. On smaller screens, tap the banner to inspect details."}
+                          {detectedDimensions && !presetArtwork && cms.event_ornament_fit !== "repeat-x" &&
+                            detectedDimensions.width !== 8 * detectedDimensions.height && (
+                              <span className="block mt-1 font-medium text-amber-800">
+                                This image will leave space around the edges. Use an 8:1 image to fill the banner.
                               </span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setCms((prev) => ({ ...prev, event_ornament_pos_y: 0 }))}
-                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 transition-colors"
-                                >
-                                  Top (0%)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCms((prev) => ({ ...prev, event_ornament_pos_y: 50, event_ornament_pos_x: 50 }))}
-                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 transition-colors"
-                                >
-                                  Center (50%)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCms((prev) => ({ ...prev, event_ornament_pos_y: 100 }))}
-                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 transition-colors"
-                                >
-                                  Bottom (100%)
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <div className="flex items-center justify-between text-[10px] font-semibold text-stone-600 mb-1">
-                                  <span>Vertical Position (Y):</span>
-                                  <span className="font-mono font-bold text-stone-900">{typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}%</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={100}
-                                  value={typeof cms.event_ornament_pos_y === "number" ? cms.event_ornament_pos_y : 50}
-                                  onChange={(e) =>
-                                    setCms((prev) => ({ ...prev, event_ornament_pos_y: Number(e.target.value) }))
-                                  }
-                                  className="w-full accent-stone-900 h-1.5 bg-stone-200 rounded-lg cursor-pointer"
-                                />
-                                <div className="flex justify-between text-[9px] text-stone-400 mt-0.5">
-                                  <span>Top</span>
-                                  <span>Center</span>
-                                  <span>Bottom</span>
-                                </div>
-                              </div>
-
-                              <div>
-                                <div className="flex items-center justify-between text-[10px] font-semibold text-stone-600 mb-1">
-                                  <span>Horizontal Position (X):</span>
-                                  <span className="font-mono font-bold text-stone-900">{typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}%</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={100}
-                                  value={typeof cms.event_ornament_pos_x === "number" ? cms.event_ornament_pos_x : 50}
-                                  onChange={(e) =>
-                                    setCms((prev) => ({ ...prev, event_ornament_pos_x: Number(e.target.value) }))
-                                  }
-                                  className="w-full accent-stone-900 h-1.5 bg-stone-200 rounded-lg cursor-pointer"
-                                />
-                                <div className="flex justify-between text-[9px] text-stone-400 mt-0.5">
-                                  <span>Left</span>
-                                  <span>Center</span>
-                                  <span>Right</span>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
+                            )}
+                        </p>
                       </div>
                     )}
 
@@ -967,11 +787,10 @@ export default function PublicCmsAdmin() {
                           onChange={(e) =>
                             setCms({
                               ...cms,
-                              event_ornament_fit: e.target.value as any,
+                              event_ornament_fit: e.target.value === "repeat-x" ? "repeat-x" : "contain",
                             })
                           }
                           options={[
-                            { value: "cover", label: "Fill width · crop edges" },
                             { value: "contain", label: "Show complete artwork" },
                             { value: "repeat-x", label: "Horizontal Pattern Repeat" },
                           ]}
@@ -984,7 +803,7 @@ export default function PublicCmsAdmin() {
                         <div className="h-[38px] px-3 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-between text-[11px] font-mono font-bold text-stone-700">
                           <span>{presetArtwork ? "Adaptive text" : "Custom image"}</span>
                           <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 text-[10px]">
-                            {canCrop ? "Cropped" : presetArtwork ? "Template" : cms.event_ornament_fit}
+                            {presetArtwork ? "Template" : cms.event_ornament_fit}
                           </span>
                         </div>
                       </div>

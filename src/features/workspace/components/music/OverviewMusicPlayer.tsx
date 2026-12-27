@@ -264,7 +264,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                           ? track.artist
                           : expanded
                             ? isHost || !activeRoom
-                              ? "Search the music library"
+                              ? "Search songs or paste a YouTube link"
                               : `Hosted by ${hostDisplayLabel}`
                             : "Expand to browse music")}
                     </span>
@@ -471,7 +471,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = React.mem
                               !isHost
                                 ? `Only room host (${hostDisplayLabel}) can toggle autoplay`
                                 : activeRoom.autoplayEnabled
-                                  ? "Autoplay ON: continues with related tracks from your music library"
+                                  ? "Autoplay ON: continues with related tracks from related artists"
                                   : "Autoplay OFF: stops when queue finishes"
                             }
                             className={cn(

@@ -71,7 +71,7 @@ export function ProductCard({
               ? "size-24 sm:size-32 shrink-0"
               : feed
                 ? "min-h-0 w-full flex-1"
-                : "w-full aspect-[4/3]")
+                : "w-full aspect-square md:aspect-[4/3]")
           }
         >
           {p.image_url && broken !== p.image_url ? (
@@ -89,15 +89,15 @@ export function ProductCard({
             <Package className="text-stone-400" />
           )}
         </span>
-        <span className={"block p-3 sm:p-5 w-full min-w-0 " + (feed ? "text-center" : "")}>
+        <span className={"block p-2 md:p-5 w-full min-w-0 " + (feed ? "text-center" : "")}>
           <strong
             className={
-              "block line-clamp-2 wrap-anywhere " + (feed ? "text-xl" : "text-sm sm:text-base")
+              "block line-clamp-2 wrap-anywhere " + (feed ? "text-xl" : "text-xs md:text-base")
             }
           >
             {p.name}
           </strong>
-          <span className="block text-red-700 font-semibold text-xs sm:text-sm mt-1">
+          <span className="block text-red-700 font-semibold text-xs md:text-sm mt-1 break-words">
             {quote ? "Minta penawaran" : formatIDR(price) + " / " + p.uom}
           </span>
           {mode !== "grid" && (
@@ -109,7 +109,8 @@ export function ProductCard({
       </button>
       <div
         className={
-          "flex items-center gap-1 px-2 pb-2 sm:px-4 " +
+          (mode === "grid" ? "hidden md:flex " : "flex ") +
+          "items-center gap-1 px-2 pb-2 sm:px-4 " +
           (list ? "flex-col sm:flex-row pt-2" : feed ? "justify-center" : "justify-between")
         }
       >

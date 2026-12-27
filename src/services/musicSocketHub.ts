@@ -322,7 +322,7 @@ export function buildHydratedRoomState(roomId: string): HydratedMusicRoomState |
   const queueRows = (
     db
       .prepare(
-        "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
+        "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
       )
       .all(roomId) as any[]
   ).filter((row) => isPlayableTrack(rowToTrack(row)));
@@ -377,7 +377,7 @@ export function listVisibleRoomsForUser(
   const rows = db
     .prepare(
       `SELECT r.*,
-         (SELECT COUNT(*) FROM music_room_tracks t WHERE t.room_id = r.id AND t.track_source = 'DIRECT_AUDIO') AS queue_count,
+         (SELECT COUNT(*) FROM music_room_tracks t WHERE t.room_id = r.id) AS queue_count,
          EXISTS(
            SELECT 1 FROM music_room_members m
            WHERE m.room_id = r.id AND TRIM(m.username) = TRIM(?) COLLATE NOCASE
@@ -759,7 +759,7 @@ export async function executeMusicPlaybackUpdate(params: {
   const queueRows = (
     db
       .prepare(
-        "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
+        "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
       )
       .all(roomId) as any[]
   ).filter((row) => isPlayableTrack(rowToTrack(row)));
@@ -1018,15 +1018,15 @@ export async function executeMusicQueueMutation(params: {
       : ["ADD", "PLAY_NOW", "PLAY_NEXT"].includes(op) &&
         (!params.track?.title || !params.track.externalId || !isPlayableTrack(params.track));
   if (invalid)
-    return { ok: false, status: 400, error: "Choose a track from the authorized music library." };
+    return { ok: false, status: 400, error: "Choose a supported audio or YouTube track." };
 
   if (op === "PLAY_NEXT" && params.track?.title && params.track?.externalId) {
-    const trackSource: MusicTrackSource = "DIRECT_AUDIO";
+    const trackSource: MusicTrackSource = params.track.trackSource ?? "DIRECT_AUDIO";
     const currentTrack = parseTrackJson(room.current_track_json);
     const existingQueue = (
       db
         .prepare(
-          "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
+          "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
         )
         .all(roomId) as any[]
     ).filter((row) => isPlayableTrack(rowToTrack(row)));
@@ -1126,7 +1126,7 @@ export async function executeMusicQueueMutation(params: {
       if (!t.title || !t.externalId) continue;
       baseOrder += 10;
       const trackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
-      const trackSource: MusicTrackSource = "DIRECT_AUDIO";
+      const trackSource: MusicTrackSource = t.trackSource ?? "DIRECT_AUDIO";
       const genreLabel = inferGenreLabel(t.title, t.artist, t.album, t.genre);
 
       db.prepare(
@@ -1172,12 +1172,12 @@ export async function executeMusicQueueMutation(params: {
     params.track?.title &&
     params.track?.externalId
   ) {
-    const trackSource: MusicTrackSource = "DIRECT_AUDIO";
+    const trackSource: MusicTrackSource = params.track.trackSource ?? "DIRECT_AUDIO";
 
     const existingQueue = (
       db
         .prepare(
-          "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
+          "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
         )
         .all(roomId) as any[]
     ).filter((row) => isPlayableTrack(rowToTrack(row)));
@@ -1256,7 +1256,7 @@ export async function executeMusicQueueMutation(params: {
     const remaining = (
       db
         .prepare(
-          "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' AND id != ? ORDER BY sort_order ASC, created_at ASC",
+          "SELECT * FROM music_room_tracks WHERE room_id = ? AND id != ? ORDER BY sort_order ASC, created_at ASC",
         )
         .all(roomId, params.trackId) as any[]
     ).filter((row) => isPlayableTrack(rowToTrack(row)));
@@ -1302,7 +1302,7 @@ export async function executeMusicQueueMutation(params: {
       const queueRows = (
         db
           .prepare(
-            "SELECT * FROM music_room_tracks WHERE room_id = ? AND track_source = 'DIRECT_AUDIO' ORDER BY sort_order ASC, created_at ASC",
+            "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
           )
           .all(roomId) as any[]
       ).filter((row) => isPlayableTrack(rowToTrack(row)));

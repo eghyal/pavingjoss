@@ -15,6 +15,10 @@ import { hashCommandPayload, IdempotencyConflictError, lookupCommandReceipt, sto
 import { bindShopProof, extractShopCustomerToken, readGuestShopAccess, setGuestShopAccess, SHOP_GUEST_ACCESS_MS } from "./customerAuthOrdersRoutes.ts";
 import { calculateDistanceByPostalCode, SHIPPING_RATE_PER_KM } from "../../utils/shippingDistance.ts";
 
+// Product list, details and cart hydration must quote the same discount.
+const shopPromotionSql = `CASE WHEN COALESCE(i.shop_availability_type, 'AUTO') != 'MAKE_TO_ORDER'
+  AND i.shop_promo_price > 0 AND i.shop_promo_price < i.unit_price THEN i.shop_promo_price ELSE 0 END`;
+
 const checkoutOperationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type CheckoutReceipt = { response: { data: { order_id: string } }; guestAccess?: string | null };
 
@@ -113,7 +117,7 @@ function buildPublicShowcaseData() {
       i.description,
       i.uom,
       COALESCE(i.unit_price, 0) as unit_price,
-      COALESCE(CASE WHEN i.shop_availability_type = 'MAKE_TO_ORDER' OR i.unit_price <= 0 THEN 0 ELSE i.shop_promo_price END, 0) as promo_price,
+      ${shopPromotionSql} as promo_price,
       COALESCE(NULLIF(TRIM(i.shop_image_url), ''), '') as image_url,
       COALESCE(i.shop_gallery_urls, '[]') as shop_gallery_urls,
       COALESCE(i.shop_badge, '') as badge,
@@ -396,6 +400,12 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       res.setHeader("Pragma", "no-cache");
       res.setHeader("Expires", "0");
 
+      for (const key of ["category","q","sort","featured"]) {
+        const value=req.query[key];
+        if(value!==undefined && (typeof value!=="string" || value.length>200 || value.includes("\0"))){
+          return res.status(400).json({success:false,error:"Invalid product filter",field:key});
+        }
+      }
       const category = (req.query.category as string || "").trim();
       const q = (req.query.q as string || "").trim();
       const sort = (req.query.sort as string || "popular").trim();
@@ -414,7 +424,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           i.description,
           i.uom,
           COALESCE(i.unit_price, 0) as unit_price,
-          COALESCE(CASE WHEN i.shop_availability_type = 'MAKE_TO_ORDER' OR i.unit_price <= 0 THEN 0 ELSE i.shop_promo_price END, 0) as promo_price,
+          ${shopPromotionSql} as promo_price,
           COALESCE(i.shop_weight_kg, 2.5) as weight_kg,
           COALESCE(NULLIF(TRIM(i.shop_image_url), ''), '') as image_url,
           COALESCE(i.shop_gallery_urls, '[]') as shop_gallery_urls,
@@ -439,8 +449,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       }
 
       if (q) {
-        sql += ` AND (i.name LIKE ? OR i.item_code LIKE ? OR i.description LIKE ? OR i.spec LIKE ?)`;
-        const wildcard = `%${q}%`;
+        sql += ` AND (i.name LIKE ? ESCAPE '!' OR i.item_code LIKE ? ESCAPE '!' OR i.description LIKE ? ESCAPE '!' OR i.spec LIKE ? ESCAPE '!')`;
+        const wildcard = `%${q.replace(/[!%_]/g,"!$&")}%`;
         params.push(wildcard, wildcard, wildcard, wildcard);
       }
 
@@ -449,15 +459,16 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       }
 
       if (sort === "price_asc") {
-        sql += ` ORDER BY CASE WHEN i.shop_promo_price > 0 THEN i.shop_promo_price ELSE i.unit_price END ASC`;
+        sql += ` ORDER BY CASE WHEN promo_price > 0 AND promo_price < unit_price THEN promo_price ELSE unit_price END ASC`;
       } else if (sort === "price_desc") {
-        sql += ` ORDER BY CASE WHEN i.shop_promo_price > 0 THEN i.shop_promo_price ELSE i.unit_price END DESC`;
+        sql += ` ORDER BY CASE WHEN promo_price > 0 AND promo_price < unit_price THEN promo_price ELSE unit_price END DESC`;
       } else if (sort === "name_asc") {
         sql += ` ORDER BY i.name ASC`;
       } else {
         sql += ` ORDER BY i.shop_featured DESC, i.name ASC`;
       }
 
+      sql += ", i.id ASC";
       const rawItems = db.prepare(sql).all(...params) as any[];
       const items = rawItems.map((item) => {
         const media = normalizeStorefrontMedia(item.image_url, item.shop_gallery_urls);
@@ -559,7 +570,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           i.description,
           i.uom,
           COALESCE(i.unit_price, 0) as unit_price,
-          COALESCE(CASE WHEN i.shop_availability_type = 'MAKE_TO_ORDER' OR i.unit_price <= 0 THEN 0 ELSE i.shop_promo_price END, 0) as promo_price,
+          ${shopPromotionSql} as promo_price,
           COALESCE(i.shop_weight_kg, 2.5) as weight_kg,
           COALESCE(NULLIF(TRIM(i.shop_image_url), ''), '') as image_url,
           COALESCE(i.shop_gallery_urls, '[]') as shop_gallery_urls,
@@ -836,7 +847,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           }
 
           const effectivePrice =
-            itemRow.shop_promo_price > 0 ? itemRow.shop_promo_price : itemRow.unit_price;
+            Number(itemRow.shop_promo_price) > 0 && Number(itemRow.shop_promo_price) < Number(itemRow.unit_price)
+              ? itemRow.shop_promo_price : itemRow.unit_price;
           if (!(Number(effectivePrice) > 0)) {
             throw new Error(`CHECKOUT_VALIDATION:[${itemRow.name}] dijual lewat penawaran. Ajukan RFQ untuk mendapatkan harga.`);
           }

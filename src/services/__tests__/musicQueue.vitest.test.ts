@@ -116,3 +116,26 @@ it("streams ranges only for a verified session and responds 404 for missing trac
     );
   }
 });
+it("persists a mixed-source playlist and advances to a local file", async () => {
+  const online = {
+    ...audio,
+    externalId: "jfKfPfyJRdk",
+    trackSource: "YOUTUBE" as const,
+    streamUrl: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+  };
+  const result = await executeMusicQueueMutation({
+    ...actor,
+    op: "LOAD_PLAYLIST",
+    tracks: [online, audio],
+    playImmediately: true,
+  });
+  expect(result.ok).toBe(true);
+  const room = buildHydratedRoomState(actor.roomId)!;
+  expect(room.currentTrack?.trackSource).toBe("YOUTUBE");
+  await executeMusicPlaybackUpdate({
+    ...actor,
+    action: "ENDED",
+    finishedTrackId: room.currentTrack!.id,
+  });
+  expect(buildHydratedRoomState(actor.roomId)?.currentTrack?.externalId).toBe(audio.externalId);
+});
