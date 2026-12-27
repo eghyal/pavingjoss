@@ -397,7 +397,8 @@ export function CartDrawer({
                         <span>{lineWeight.toLocaleString()} kg</span>
                       </div>
                       <div className="text-[11px] text-stone-500 font-mono mt-0.5">
-                        {formatIDR(unitPrice)} / {product.uom}
+                        {hasDiscount && <del className="mr-2">{formatIDR(product.unit_price)}</del>}
+                        <strong className="text-stone-800">{formatIDR(unitPrice)}</strong> / {product.uom}
                       </div>
                     </div>
                   </div>

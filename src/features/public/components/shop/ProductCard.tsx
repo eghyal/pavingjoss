@@ -86,7 +86,9 @@ export function ProductCard({
               }
             />
           ) : (
-            <Package className="text-stone-400" />
+            <span className="grid justify-items-center gap-1 px-1 text-center text-[11px] leading-tight text-stone-500">
+              <Package size={24} strokeWidth={1.5} />Foto belum tersedia
+            </span>
           )}
         </span>
         <span className={"block p-2 md:p-5 w-full min-w-0 " + (feed ? "text-center" : "")}>
@@ -97,6 +99,11 @@ export function ProductCard({
           >
             {p.name}
           </strong>
+          {!quote && price < p.unit_price && (
+            <del className="block mt-1 text-[11px] md:text-sm text-stone-500 break-words">
+              <span className="sr-only">Harga semula </span>{formatIDR(p.unit_price)}
+            </del>
+          )}
           <span className="block text-red-700 font-semibold text-xs md:text-sm mt-1 break-words">
             {quote ? "Minta penawaran" : formatIDR(price) + " / " + p.uom}
           </span>

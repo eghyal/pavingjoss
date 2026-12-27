@@ -2,7 +2,7 @@
    Admin previews use the width of their own column, never the window. */
 [data-public-event] {
   --ornament-height: 12.5vw;
-  --event-edge: clamp(20px, 2.25vw, 44px);
+  --event-edge: clamp(56px, 5.5vw, 104px);
 }
 [data-public-event]:has(.event-edge) {
   --ornament-height: calc(12.5vw + var(--event-edge));
@@ -13,7 +13,7 @@
 }
 @media (max-width: 800px) {
   [data-public-event] {
-    --event-edge: 44px;
+    --event-edge: 56px;
   }
   [data-public-event]:has(.event-copy, .event-caption) {
     --ornament-height: max(86px, 12.5vw);
@@ -102,6 +102,7 @@
 /* Stretch a narrow strip from the lower edge so banner text cannot read
    as a second image. The gradient also blends transparent margins. */
 .event-edge {
+  isolation: isolate;
   height: var(--event-edge, 24px);
   overflow: hidden;
   position: relative;
@@ -113,19 +114,28 @@
 }
 .event-edge > :is(.event-artwork, .event-repeat) {
   height: 12.5cqw;
-  top: 50cqw;
+  top: 100cqw;
   transform-origin: top;
-  transform: scaleY(-4);
+  transform: scaleY(-8);
 }
-.event-edge .event-image {
-  filter: blur(2px);
+/* Keep the first reflected pixels intact. Diffuse detail progressively
+   before easing into the actual navigation surface. */
+.event-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  backdrop-filter: blur(10px);
+  mask-image: linear-gradient(transparent, black 48%);
 }
 .event-edge::after {
   position: absolute;
   inset: 0;
   content: "";
   background: var(--event-nav-color, var(--brand-nav, #b50909));
-  mask-image: linear-gradient(transparent 0%, rgb(0 0 0 / 30%) 24%, black 100%);
+  z-index: 2;
+  mask-image: linear-gradient(transparent, #00000009 10%, #00000025 22%,
+    #00000080 50%, #000000da 78%, #000000f6 90%, black);
 }
 .event-enlarge {
   display: none;

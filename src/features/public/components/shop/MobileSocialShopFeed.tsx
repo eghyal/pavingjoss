@@ -232,21 +232,13 @@ function SocialProductSlide({
             />
           </>
         ) : (
-          <div className="absolute inset-0 grid place-items-center pb-[20dvh] bg-linear-to-br from-[#e2dbd0] to-[#a79a8b]">
-            <img
-              loading="lazy"
-              draggable={false}
-              className="object-contain max-h-[55dvh]"
-              alt="Ilustrasi Paving Joss, foto produk belum tersedia"
-              src={
-                /paving/i.test(product.name)
-                  ? /hexa/i.test(product.name)
-                    ? "/images/paving-hex.webp"
-                    : "/images/paving-single-640.webp"
-                  : "/logo.png"
-              }
-              style={{ width: /paving/i.test(product.name) ? "100%" : "92px" }}
-            />
+          <div className="absolute inset-0 grid place-items-center pb-[20dvh] bg-stone-100">
+            <div className="grid justify-items-center gap-3 text-sm font-medium text-stone-600">
+              <span className="grid size-16 place-items-center rounded-full bg-white">
+                <Package size={30} strokeWidth={1.5} />
+              </span>
+              Foto belum tersedia
+            </div>
           </div>
         )}
 
@@ -287,7 +279,7 @@ function SocialProductSlide({
         )}
 
         {/* Compact Bottom-Left Card: Focal-Point Title + Harga + Compact 3-Button Row */}
-        <div className="absolute left-3 bottom-[max(6rem,calc(env(safe-area-inset-bottom)+5rem))] z-20 w-[calc(100%-24px)] max-w-[272px] min-w-0 pointer-events-auto">
+        <div className="absolute left-3 bottom-[max(110px,calc(env(safe-area-inset-bottom)+96px))] z-20 w-[calc(100%-24px)] max-w-[272px] min-w-0 pointer-events-auto">
           <div className="bg-white/95 backdrop-blur-md border border-stone-200/95 rounded-2xl px-3.5 py-4  shadow-[0_14px_32px_-12px_rgba(28,25,23,0.18)] flex flex-col justify-between gap-3.5">
             {/* 1. Focal-Point Nama Item & 2. Harga (Base + Promo) */}
             <div

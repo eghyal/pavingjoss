@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
-  FileText,
   Mail,
   Package,
   Phone,
@@ -14,6 +13,7 @@ import { Modal } from "@/shared/ui/Modal";
 import { Textarea } from "@/shared/ui/Textarea";
 import { useToast } from "@/shared/contexts/ToastContext";
 import { ShopProduct } from "@/types/shop";
+import { formatIDR } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
 
 interface StorefrontRfqModalProps {
@@ -36,6 +36,7 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
   initialPrefill,
   customer,
 }) => {
+  const bundle = selectedProduct?.category === "Paket Bundling Proyek" ? selectedProduct : null;
   const { showToast } = useToast();
   const [contactImgError, setContactImgError] = useState(false);
   const [rfqSubmitting, setRfqSubmitting] = useState(false);
@@ -51,7 +52,9 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
     phone: "",
     email: "",
     project_location: "",
-    qty: "200",
+    item_name: "",
+    uom: "M2",
+    qty: "",
     notes: "",
   });
 
@@ -62,15 +65,17 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setRfqResult(null);
-    setRfqForm((prev) => ({
-      ...prev,
-      customer_name: customer?.customer_name || prev.customer_name,
-      company: customer?.company || prev.company,
-      phone: customer?.phone || prev.phone,
-      email: customer?.email || prev.email,
-      qty: initialPrefill?.qty || prev.qty,
-      notes: initialPrefill?.notes ?? prev.notes,
-    }));
+    setRfqForm({
+      customer_name: customer?.customer_name || "",
+      company: customer?.company || "",
+      phone: customer?.phone || "",
+      email: customer?.email || "",
+      item_name: "",
+      uom: "M2",
+      project_location: "",
+      qty: initialPrefill?.qty || "",
+      notes: initialPrefill?.notes ?? "",
+    });
   }, [isOpen, customer, initialPrefill]);
 
   const handleClose = () => {
@@ -83,10 +88,10 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
       isOpen={isOpen}
       onClose={handleClose}
       maxWidth="2xl"
-      title="Ajukan Penawaran Proyek (RFQ) & Kontak Sales"
+      title="Penawaran proyek"
     >
       <div className="space-y-5 text-stone-800">
-        {selectedProduct && (
+        {selectedProduct && !bundle && (
           <div className="flex items-center gap-3 p-3 bg-stone-50 border border-stone-200/80 rounded-2xl">
             {selectedProduct.image_url && !contactImgError ? (
               <img
@@ -119,7 +124,7 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                 {selectedProduct.name}
               </div>
               <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
-                Made to Order / Penawaran Proyek ({selectedProduct.uom})
+                Satuan pemesanan ({selectedProduct.uom})
               </div>
             </div>
           </div>
@@ -173,10 +178,14 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              const cName =
-                rfqForm.customer_name.trim() || customer?.customer_name || "";
-              const cPhone = rfqForm.phone.trim() || customer?.phone || "";
-              const cEmail = rfqForm.email.trim() || customer?.email || "";
+              if (rfqSubmitting) return;
+              if (!rfqForm.project_location.trim() || (!selectedProduct && (!rfqForm.item_name.trim() || !rfqForm.uom.trim()))) {
+                showToast("Lengkapi material, satuan, dan lokasi proyek.", "error");
+                return;
+              }
+              const cName = rfqForm.customer_name.trim();
+              const cPhone = rfqForm.phone.trim();
+              const cEmail = rfqForm.email.trim();
               if (!cName || (!cPhone && !cEmail)) {
                 showToast(
                   "Mohon isi Nama serta Nomor WhatsApp atau Email Anda.",
@@ -195,12 +204,13 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                     email: cEmail,
                     project_location:
                       rfqForm.project_location.trim() || "Jawa Timur",
-                    item_id: selectedProduct?.id || null,
-                    item_name: selectedProduct?.name || "Paket Material Proyek",
+                    package_id: bundle?.id,
+                    item_id: bundle ? null : selectedProduct?.id || null,
+                    item_name: selectedProduct?.name || rfqForm.item_name.trim(),
                     item_code: selectedProduct?.item_code || null,
-                    uom: selectedProduct?.uom || "M2",
+                    uom: selectedProduct?.uom || rfqForm.uom.trim(),
                     unit_price: selectedProduct?.unit_price || 0,
-                    qty: Number(rfqForm.qty) || 100,
+                    qty: Number(rfqForm.qty),
                     notes: rfqForm.notes,
                     source_module: "SHOP_STOREFRONT",
                   }),
@@ -223,87 +233,52 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                 setRfqSubmitting(false);
               }
             }}
-            className="p-4 rounded-2xl bg-stone-50 border border-stone-200/90 space-y-3"
+            className="space-y-5 [&_label]:normal-case [&_label]:tracking-normal [&_label]:text-sm [&_label]:text-stone-700 [&_input]:min-h-12 [&_input]:rounded-xl [&_input]:bg-stone-50 [&_input]:text-base [&_textarea]:rounded-xl [&_textarea]:bg-stone-50 [&_textarea]:text-base"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-stone-900 uppercase tracking-wider flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-[#b02524]" />
-                <span>Formulir RFQ Cepat (Otomatis Masuk Sales ERP)</span>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <Input
-                type="text"
-                required
-                placeholder="Nama Lengkap / PIC *"
-                value={rfqForm.customer_name || customer?.customer_name || ""}
-                onChange={(e) =>
-                  setRfqForm({ ...rfqForm, customer_name: e.target.value })
-                }
-              />
-              <Input
-                type="text"
-                placeholder="Nama Perusahaan / Kontraktor"
-                value={rfqForm.company || customer?.company || ""}
-                onChange={(e) =>
-                  setRfqForm({ ...rfqForm, company: e.target.value })
-                }
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <Input
-                type="tel"
-                required
-                placeholder="No. WhatsApp *"
-                value={rfqForm.phone || customer?.phone || ""}
-                onChange={(e) =>
-                  setRfqForm({ ...rfqForm, phone: e.target.value })
-                }
-                className="font-mono tabular-nums"
-              />
-              <Input
-                type="text"
-                required
-                placeholder="Lokasi Proyek (Kota) *"
-                value={rfqForm.project_location}
-                onChange={(e) =>
-                  setRfqForm({ ...rfqForm, project_location: e.target.value })
-                }
-              />
-              <Input
-                type="number"
-                min={1}
-                required
-                placeholder={`Volume (${selectedProduct?.uom || "M2"}) *`}
-                value={rfqForm.qty}
-                onChange={(e) =>
-                  setRfqForm({ ...rfqForm, qty: e.target.value })
-                }
-                className="font-mono tabular-nums font-bold"
-              />
-            </div>
-
-            <Textarea
-              rows={2}
-              placeholder="Catatan spesifikasi / mutu beton / jadwal pengiriman proyek..."
-              value={rfqForm.notes}
-              onChange={(e) =>
-                setRfqForm({ ...rfqForm, notes: e.target.value })
-              }
-            />
-
-            <Button
-              type="submit"
-              variant="primary"
-              isLoading={rfqSubmitting}
-              leftIcon={<Send className="w-3.5 h-3.5" />}
-              className="w-full bg-[#b02524] hover:bg-[#961f1e] border-[#b02524]"
-            >
-              {rfqSubmitting
-                ? "Membuat Quotation..."
-                : "Terbitkan Permintaan Penawaran (RFQ)"}
+            <fieldset className="min-w-0 space-y-4 rounded-2xl border border-stone-200 p-4">
+              <legend className="px-2 text-lg font-bold"><span className="mr-2 text-[#b02524]">01</span>{bundle ? "Paket pilihan" : "Kebutuhan material"}</legend>
+              {bundle && (
+                <div className="space-y-2 text-sm leading-relaxed text-stone-600 wrap-anywhere">
+                  <h3 className="text-xl font-bold leading-tight text-stone-900">{bundle.name}</h3>
+                  <p>{bundle.description}</p>
+                  <p>{bundle.technical_specs}</p>
+                  {bundle.unit_price > 0 && <p className="font-bold text-[#b02524]">{formatIDR(bundle.unit_price)} / paket</p>}
+                </div>
+              )}
+              {!selectedProduct && <Input label="Nama material" required placeholder="Contoh: Paving hexagon"
+                value={rfqForm.item_name} onChange={e=>setRfqForm({...rfqForm,item_name:e.target.value})}/>}
+              <div className="grid grid-cols-2 gap-3">
+                <Input type="number" label={bundle ? "Jumlah paket" : "Jumlah"} min={1} step={1} required placeholder={bundle ? "1" : "Contoh: 200"}
+                  value={rfqForm.qty} onChange={e=>setRfqForm({...rfqForm,qty:e.target.value})}/>
+                <Input label="Satuan" required readOnly={!!selectedProduct?.uom} placeholder="m², buah"
+                  value={selectedProduct?.uom || rfqForm.uom} onChange={e=>setRfqForm({...rfqForm,uom:e.target.value})}/>
+              </div>
+            </fieldset>
+            <fieldset className="min-w-0 space-y-4 rounded-2xl border border-stone-200 p-4">
+              <legend className="px-2 text-lg font-bold"><span className="mr-2 text-[#b02524]">02</span>Detail proyek</legend>
+              <Input label="Lokasi proyek" required placeholder="Kecamatan dan kota tujuan"
+                value={rfqForm.project_location} onChange={e=>setRfqForm({...rfqForm,project_location:e.target.value})}/>
+              <Textarea label="Spesifikasi dan jadwal (opsional)" rows={3}
+                placeholder="Contoh: Mutu K-300, tebal 8 cm, kirim minggu pertama Mei"
+                value={rfqForm.notes} onChange={e=>setRfqForm({...rfqForm,notes:e.target.value})}/>
+            </fieldset>
+            <fieldset className="min-w-0 rounded-2xl border border-stone-200 p-4">
+              <legend className="px-2 text-lg font-bold"><span className="mr-2 text-[#b02524]">03</span>Kontak pemohon</legend>
+              <p className="mb-4 text-sm text-stone-600">Isi WhatsApp atau email agar tim kami dapat menghubungi Anda.</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Input label="Nama lengkap" required autoComplete="name" placeholder="Nama penanggung jawab"
+                  value={rfqForm.customer_name} onChange={e=>setRfqForm({...rfqForm,customer_name:e.target.value})}/>
+                <Input label="Perusahaan (opsional)" autoComplete="organization" placeholder="Nama perusahaan"
+                  value={rfqForm.company} onChange={e=>setRfqForm({...rfqForm,company:e.target.value})}/>
+                <Input label="WhatsApp" type="tel" autoComplete="tel" required={!rfqForm.email.trim()} placeholder="08…"
+                  value={rfqForm.phone} onChange={e=>setRfqForm({...rfqForm,phone:e.target.value})}/>
+                <Input label="Email" type="email" autoComplete="email" required={!rfqForm.phone.trim()} placeholder="nama@contoh.id"
+                  value={rfqForm.email} onChange={e=>setRfqForm({...rfqForm,email:e.target.value})}/>
+              </div>
+            </fieldset>
+            <Button type="submit" variant="primary" isLoading={rfqSubmitting}
+              leftIcon={<Send className="size-4" />} className="w-full min-h-12 rounded-xl bg-[#b02524] hover:bg-[#961f1e] border-[#b02524]">
+              {rfqSubmitting ? "Mengirim…" : "Kirim permintaan"}
             </Button>
           </form>
         )}

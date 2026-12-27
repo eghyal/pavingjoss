@@ -675,7 +675,7 @@ export default function Shop() {
         item_code: bundle.id,
         name: bundle.name,
         category: "Paket Bundling Proyek",
-        uom: "M2",
+        uom: "paket",
         unit_price: bundle.bundle_price,
         promo_price: 0,
         weight_kg: 100,
@@ -685,15 +685,12 @@ export default function Shop() {
         is_featured: 1,
         availability_type: "MAKE_TO_ORDER",
         lead_time_days: 7,
-        moq: bundle.default_qty || 100,
+        moq: 1,
         technical_specs: bundle.items_summary,
-        description: `${bundle.target_use} — ${bundle.items_summary}`,
+        description: bundle.area_coverage,
         available_qty: 999,
       };
-      setRfqPrefill({
-        qty: String(bundle.default_qty || 100),
-        notes: `Permintaan Paket Bundling: ${bundle.name} (${bundle.items_summary}) - Estimasi Harga Paket ${formatIDR(bundle.bundle_price)}`,
-      });
+      setRfqPrefill({ qty: "1", notes: "" });
       handleOpenRfqModal(syntheticProduct);
     },
     [handleOpenRfqModal],
@@ -1005,49 +1002,34 @@ export default function Shop() {
                       <div
                         key={bundle.id || idx}
                         data-gsap-card
-                        className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                        className="flex min-w-0 flex-col gap-4 rounded-[20px] border border-stone-200 bg-white p-5 wrap-anywhere"
                       >
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="text-stone-500 font-semibold">
-                              {bundle.area_coverage}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-stone-600">
+                          <span>{bundle.area_coverage}</span>
+                          {bundle.saving_badge && (
+                            <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-[#b02524]">
+                              {bundle.saving_badge}
                             </span>
-                            {bundle.saving_badge && (
-                              <span className="text-emerald-700 font-extrabold">
-                                {bundle.saving_badge}
-                              </span>
-                            )}
-                          </div>
-
-                          <h3 className="text-base font-black text-stone-900 leading-snug">
-                            {bundle.name}
-                          </h3>
-
-                          <p className="text-xs font-semibold text-[#b02524]">
-                            {bundle.target_use}
-                          </p>
-
-                          <p className="text-xs text-stone-600 leading-relaxed pt-1 border-t border-stone-100">
-                            {bundle.items_summary}
-                          </p>
+                          )}
                         </div>
-
-                        <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <span className="text-xs font-bold uppercase text-stone-600 block">
-                              Estimasi Harga Paket
-                            </span>
-                            <span className="text-base font-black text-stone-900 font-mono tabular-nums">
-                              {formatIDR(bundle.bundle_price)}
-                            </span>
+                        <div>
+                          <h3 className="text-xl font-extrabold tracking-tight leading-tight text-stone-900">{bundle.name}</h3>
+                          <p className="mt-1.5 text-sm leading-relaxed text-stone-600">{bundle.target_use}</p>
+                        </div>
+                        {bundle.items_summary && (
+                          <div className="border-t border-stone-100 pt-4">
+                            <p className="text-sm font-bold text-stone-800">Isi paket</p>
+                            <p className="mt-1 text-sm leading-relaxed text-stone-600">{bundle.items_summary}</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectBundleForRfq(bundle)}
-                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                          >
-                            <span>Pesan Paket</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
+                        )}
+                        <div className="mt-auto border-t border-stone-100 pt-4">
+                          <p className="text-sm text-stone-500">Estimasi per paket</p>
+                          <p className="mt-1 text-xl font-extrabold tabular-nums text-[#b02524]">
+                            {bundle.bundle_price > 0 ? formatIDR(bundle.bundle_price) : "Hubungi tim penjualan"}
+                          </p>
+                          <button type="button" onClick={() => handleSelectBundleForRfq(bundle)}
+                            className="mt-4 inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#b02524] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-[#961f1e]">
+                            Ajukan penawaran <ArrowRight size={17} />
                           </button>
                         </div>
                       </div>
@@ -1121,16 +1103,6 @@ export default function Shop() {
                 <ChevronDown className="w-3.5 h-3.5 text-stone-400 absolute right-3 pointer-events-none" />
               </div>
 
-              {mobile && (
-                <button
-                  type="button"
-                  aria-pressed={mode === "feed"}
-                  onClick={() => setMode(mode === "feed" ? "grid" : "feed")}
-                  className="text-sm min-h-11 px-3 text-[#b02524] font-bold"
-                >
-                  {mode === "feed" ? "Grid" : "Jelajah"}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => handleOpenRfqModal(null)}
@@ -1241,17 +1213,12 @@ export default function Shop() {
                 <Sparkles className="w-6 h-6" />
               </div>
 
-              <span className="text-[10px] font-bold text-[#b02524] uppercase tracking-widest bg-red-50 px-3 py-1 rounded-md border border-red-100 inline-block mb-3">
-                Made-to-Order &amp; Custom Fabrication
-              </span>
-
               <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
                 Katalog Sedang Dipersiapkan
               </h2>
 
               <p className="text-xs sm:text-sm text-stone-500 mt-2.5 max-w-md mx-auto leading-relaxed">
-                Saat ini seluruh pemesanan material beton presisi dan fabrikasi baja dilayani secara
-                custom sesuai spesifikasi teknis dan kebutuhan proyek Anda.
+                Kirim spesifikasi proyek untuk mendapatkan penawaran langsung dari tim kami.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
@@ -1261,7 +1228,7 @@ export default function Shop() {
                   rel="noopener noreferrer"
                   className="w-full sm:w-auto px-6 py-3 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 inline-flex items-center justify-center gap-2"
                 >
-                  <span>Konsultasi via WhatsApp (0811-1111-3993)</span>
+                  <span>Konsultasi WhatsApp</span>
                 </a>
                 <button
                   type="button"
@@ -1269,7 +1236,7 @@ export default function Shop() {
                   className="group w-full sm:w-auto px-5 py-3 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl font-bold text-xs uppercase tracking-wider transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>Ajukan RFQ &amp; Penawaran</span>
+                  <span>Minta penawaran</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                 </button>
               </div>

@@ -1,4 +1,4 @@
-import { mergeShopCms } from "../constants/cmsDefaults.ts";
+import { mergeShopCms, type ShopBundleItem } from "../constants/cmsDefaults.ts";
 import { hrAttendanceRouter } from "./attendanceRoutes.ts";
 import bcrypt from "bcrypt";
 import { Router } from "express";
@@ -521,6 +521,7 @@ export const hrRouter = Router();
           phone,
           email,
           project_location,
+          package_id,
           item_id,
           item_name,
           item_code,
@@ -545,6 +546,23 @@ export const hrRouter = Router();
         const requestedQty = Math.max(1, Number(qty) || 100);
         const nowIso = new Date().toISOString();
 
+        // Bundle prices cover a complete package. Coverage in m² is descriptive.
+        let bundle: ShopBundleItem | undefined;
+        if (package_id != null) {
+          const row = db.prepare("SELECT content_json FROM cms_settings WHERE page = 'shop'").get() as {content_json: string} | undefined;
+          const cms = mergeShopCms(row?.content_json ? JSON.parse(row.content_json) : {});
+          bundle = cms.bundles.find((item) => item.id === package_id);
+          if (!cms.show_bundles || !bundle || !package_id) {
+            return res.status(409).json({ error: "Paket sudah tidak tersedia. Muat ulang katalog." });
+          }
+          if (item_id || uom !== "paket" || !Number.isSafeInteger(Number(qty)) || Number(qty) < 1) {
+            return res.status(400).json({ error: "Gunakan jumlah paket bulat positif." });
+          }
+          if (!(bundle.bundle_price > 0) || !Number.isSafeInteger(bundle.bundle_price * requestedQty) ||
+              (unit_price != null && Number(unit_price) !== bundle.bundle_price)) {
+            return res.status(409).json({ error: "Periksa kembali harga dan jumlah paket di katalog." });
+          }
+        }
         // Lookup item if item_id provided
         let resolvedItem: any = null;
         if (item_id) {
@@ -554,8 +572,8 @@ export const hrRouter = Router();
         }
 
         const finalItemName =
-          resolvedItem?.name || item_name || "Paket Material Beton & Fabrikasi Proyek";
-        const finalUom = resolvedItem?.uom || uom || "M2";
+          bundle?.name || resolvedItem?.name || item_name || "Paket Material Beton & Fabrikasi Proyek";
+        const finalUom = bundle ? "paket" : resolvedItem?.uom || uom || "M2";
         const basePrice =
           Number(resolvedItem?.unit_price) > 0
             ? Number(resolvedItem.unit_price)
@@ -660,6 +678,7 @@ export const hrRouter = Router();
             `Permintaan Penawaran Proyek (RFQ) dari ${source_module || "Portal Publik/Shop"}.`,
             `Lokasi Proyek: ${cleanLocation}.`,
             `Kontak: ${cleanName} (${cleanPhone}${cleanEmail ? ", " + cleanEmail : ""}).`,
+            bundle ? `Paket ${bundle.id} per paket: ${bundle.area_coverage}. ${bundle.items_summary}.` : null,
             notes ? `Catatan Spesifikasi: ${notes}` : null,
           ]
             .filter(Boolean)
