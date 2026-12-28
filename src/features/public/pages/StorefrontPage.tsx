@@ -1,6 +1,15 @@
+import { QuickMenu, CategoryRail, ShopGuide } from "../components/shop/MobileShopExperience";
 import { MobileSocialShopFeed } from "../components/shop/MobileSocialShopFeed";
 import { ShopMobileBottomNav, type ShopMobileTab } from "../components/shop/ShopMobileBottomNav";
-import { Heart, LayoutGrid, List as ListIcon, GalleryVertical } from "lucide-react";
+import {
+  Maximize,
+  ListFilter,
+  UserRound,
+  Heart,
+  LayoutGrid,
+  List as ListIcon,
+  GalleryVertical,
+} from "lucide-react";
 import { useWishlist } from "../components/shop/useWishlist";
 import { ProductReviews } from "../components/shop/ProductReviews";
 import type { CatalogMode } from "../components/shop/ProductCard";
@@ -322,7 +331,13 @@ export default function Shop() {
       const nextProducts: ShopProduct[] = json.data || [];
       setProducts(nextProducts);
       if (Array.isArray(json.categories)) {
-        setCategories(json.categories);
+        setCategories([
+          ...new Set<string>(
+            json.categories.filter(
+              (item: unknown) => typeof item === "string" && item.trim() && item !== "ALL",
+            ),
+          ),
+        ]);
       }
       setSelectedProduct((prev) => {
         if (!prev) return prev;
@@ -434,10 +449,7 @@ export default function Shop() {
   const handleOpenRfqModal = useCallback(
     (productForRfq?: ShopProduct | null) => {
       if (!customer) {
-        showToast(
-          "Silakan Sign In terlebih dahulu untuk mengajukan penawaran proyek (RFQ).",
-          "info",
-        );
+        showToast("Silakan masuk untuk mengirim inquiry.", "info");
         setPendingAuthAction({
           actionType: "OPEN_RFQ",
           product: productForRfq || undefined,
@@ -778,9 +790,18 @@ export default function Shop() {
         />
       )}
 
-      {/* Clean Navigation Header */}
+      {mobile && <ShopGuide navigate={navigateShop} />}
       <ShopHeader
         mobile={mobile}
+        onWishlist={
+          mobile && tab === "HOME"
+            ? () => {
+                setSavedOnly(true);
+                wishlist.refresh();
+                navigateShop("CATALOG");
+              }
+            : undefined
+        }
         onHome={mobile && tab !== "HOME" ? () => navigateShop("HOME") : undefined}
         onMobileSearchActivate={() => navigateShop("CATALOG")}
         searchQuery={searchQuery}
@@ -807,38 +828,56 @@ export default function Shop() {
         </button>
       )}
       {mobile && tab === "HOME" && (
-        <MobileSocialShopFeed
-          products={products}
-          isLoading={isLoading}
-          hasError={hasError}
-          onRetry={() => fetchProducts({ forceRefresh: true })}
-          isWishlisted={(id) => wishlist.ids.includes(id)}
-          onToggleWishlist={(p) => void wishlist.toggle(p.id)}
-          onSwipeAddWishlist={(p) => {
-            if (!wishlist.ids.includes(p.id)) void wishlist.toggle(p.id);
-          }}
-          onSwipeAddCart={(p) => {
-            const qty = Math.max(1, p.moq || 1);
-            handleAddToCart(p, qty);
-            return (
-              (cartItems.find((line) => line.product.id === p.id)?.qty || 0) + qty <=
-              p.available_qty
-            );
-          }}
-          onViewDetail={handleViewDetail}
-          onOpenCatalog={() => navigateShop("CATALOG")}
-        />
+        <QuickMenu catalog={() => navigateShop("CATALOG")} inquiry={() => handleOpenRfqModal(null)}>
+          <MobileSocialShopFeed
+            products={products}
+            isLoading={isLoading}
+            hasError={hasError}
+            onRetry={() => fetchProducts({ forceRefresh: true })}
+            isWishlisted={(id) => wishlist.ids.includes(id)}
+            onToggleWishlist={(p) => void wishlist.toggle(p.id)}
+            onSwipeAddWishlist={(p) => {
+              if (!wishlist.ids.includes(p.id)) void wishlist.toggle(p.id);
+            }}
+            onSwipeAddCart={(p) => {
+              const qty = Math.max(1, p.moq || 1);
+              handleAddToCart(p, qty);
+              return (
+                (cartItems.find((line) => line.product.id === p.id)?.qty || 0) + qty <=
+                p.available_qty
+              );
+            }}
+            onViewDetail={handleViewDetail}
+            onOpenCatalog={() => navigateShop("CATALOG")}
+          />
+        </QuickMenu>
       )}
       {mobile && (tab === "ORDERS" || tab === "PROFILE") && (
         <main className="p-4 pb-28 space-y-3">
           <h1
             className={
               tab === "PROFILE"
-                ? "p-6 rounded-2xl bg-linear-to-br from-[#801d35] to-[#b02524] text-xl font-bold text-white mb-4"
+                ? !customer
+                  ? "p-6 rounded-2xl border border-stone-200 bg-white text-xl font-bold text-stone-900 mb-4"
+                  : "p-6 rounded-2xl bg-linear-to-br from-[#801d35] to-[#b02524] text-xl font-bold text-white mb-4"
                 : "text-2xl font-black tracking-tight mt-4 mb-6"
             }
           >
-            {tab === "ORDERS" ? "Pesanan saya" : customer?.customer_name || "Akun saya"}
+            {tab === "ORDERS"
+              ? "Pesanan saya"
+              : customer?.customer_name || (
+                  <span className="flex items-center gap-4">
+                    <span className="rounded-full bg-stone-100 size-16 grid place-items-center">
+                      <UserRound size={30} />
+                    </span>
+                    <span>
+                      Tamu
+                      <small className="block text-sm text-stone-600 font-normal">
+                        Belanja sebagai tamu
+                      </small>
+                    </span>
+                  </span>
+                )}
           </h1>
           <div className="rounded-2xl bg-white border border-stone-200 divide-y divide-stone-100 overflow-hidden flex flex-col [&>button]:text-left [&>button]:p-4 [&>button]:font-bold [&>button]:text-sm">
             {tab === "ORDERS" ? (
@@ -1013,22 +1052,33 @@ export default function Shop() {
                           )}
                         </div>
                         <div>
-                          <h3 className="text-xl font-extrabold tracking-tight leading-tight text-stone-900">{bundle.name}</h3>
-                          <p className="mt-1.5 text-sm leading-relaxed text-stone-600">{bundle.target_use}</p>
+                          <h3 className="text-xl font-extrabold tracking-tight leading-tight text-stone-900">
+                            {bundle.name}
+                          </h3>
+                          <p className="mt-1.5 text-sm leading-relaxed text-stone-600">
+                            {bundle.target_use}
+                          </p>
                         </div>
                         {bundle.items_summary && (
                           <div className="border-t border-stone-100 pt-4">
                             <p className="text-sm font-bold text-stone-800">Isi paket</p>
-                            <p className="mt-1 text-sm leading-relaxed text-stone-600">{bundle.items_summary}</p>
+                            <p className="mt-1 text-sm leading-relaxed text-stone-600">
+                              {bundle.items_summary}
+                            </p>
                           </div>
                         )}
                         <div className="mt-auto border-t border-stone-100 pt-4">
                           <p className="text-sm text-stone-500">Estimasi per paket</p>
                           <p className="mt-1 text-xl font-extrabold tabular-nums text-[#b02524]">
-                            {bundle.bundle_price > 0 ? formatIDR(bundle.bundle_price) : "Hubungi tim penjualan"}
+                            {bundle.bundle_price > 0
+                              ? formatIDR(bundle.bundle_price)
+                              : "Hubungi tim penjualan"}
                           </p>
-                          <button type="button" onClick={() => handleSelectBundleForRfq(bundle)}
-                            className="mt-4 inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#b02524] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-[#961f1e]">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectBundleForRfq(bundle)}
+                            className="mt-4 inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#b02524] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-[#961f1e]"
+                          >
                             Ajukan penawaran <ArrowRight size={17} />
                           </button>
                         </div>
@@ -1040,33 +1090,6 @@ export default function Shop() {
             )}
           {/* Controls Bar: Categories & Sorting */}
           <div className="shop-catalog-filters flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
-            {/* Category Chips with smooth touch swipe */}
-            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto w-full md:w-auto pb-1.5 md:pb-0 scrollbar-none touch-pan-x">
-              <button
-                onClick={() => {
-                  setSelectedCategory("ALL");
-                  trackFilter("Kategori Produk", "Semua Produk", "SHOP");
-                }}
-                aria-pressed={selectedCategory === "ALL"}
-                className="shop-filter"
-              >
-                {mobile ? "Semua" : "Semua Produk"}
-              </button>
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => {
-                    setSelectedCategory(cat);
-                    trackFilter("Kategori Produk", cat, "SHOP");
-                  }}
-                  aria-pressed={selectedCategory === cat}
-                  className="shop-filter"
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
             {mobile && (
               <div className="flex items-center justify-between w-full">
                 <h2 className="text-xl font-extrabold tracking-tight">Katalog</h2>
@@ -1079,6 +1102,42 @@ export default function Shop() {
                 </button>
               </div>
             )}
+            {mobile ? (
+              <CategoryRail
+                categories={categories}
+                selected={selectedCategory}
+                choose={(name) => {
+                  setSelectedCategory(name);
+                  trackFilter("Kategori Produk", name, "SHOP");
+                }}
+              />
+            ) : (
+              <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto w-full md:w-auto pb-1.5 md:pb-0 scrollbar-none touch-pan-x">
+                <button
+                  onClick={() => {
+                    setSelectedCategory("ALL");
+                    trackFilter("Kategori Produk", "Semua Produk", "SHOP");
+                  }}
+                  aria-pressed={selectedCategory === "ALL"}
+                  className="shop-filter"
+                >
+                  {mobile ? "Semua" : "Semua Produk"}
+                </button>
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => {
+                      setSelectedCategory(cat);
+                      trackFilter("Kategori Produk", cat, "SHOP");
+                    }}
+                    aria-pressed={selectedCategory === cat}
+                    className="shop-filter"
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
             {/* Sort Selector & Product Count */}
             <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
               <span className="hidden md:inline text-xs font-medium text-stone-500">
@@ -1087,36 +1146,47 @@ export default function Shop() {
                 Produk
               </span>
 
-              <div className="relative flex items-center">
-                <Filter className="w-3.5 h-3.5 text-stone-400 absolute left-3 pointer-events-none" />
+              {mobile && (
+                <button
+                  className="size-11 grid place-items-center"
+                  aria-pressed={mode === "feed"}
+                  aria-label="Lihat produk layar penuh"
+                  onClick={() => setMode(mode === "feed" ? "grid" : "feed")}
+                >
+                  <Maximize size={17} />
+                </button>
+              )}
+              <div className="relative flex items-center ml-auto">
+                {mobile && <ListFilter size={20} className="absolute left-1 pointer-events-none" />}
+                <Filter className="hidden md:block w-3.5 h-3.5 text-stone-400 absolute left-3 pointer-events-none" />
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
                   aria-label="Urutkan produk"
-                  className="shop-filter appearance-none px-8 max-w-full"
+                  className={
+                    mobile
+                      ? "bg-transparent appearance-none pl-8 text-sm min-h-11"
+                      : "shop-filter appearance-none px-8 max-w-full ml-auto"
+                  }
                 >
                   <option value="popular">Unggulan</option>
                   <option value="price_asc">Termurah</option>
                   <option value="price_desc">Termahal</option>
                   <option value="name_asc">Nama: A ke Z</option>
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-stone-400 absolute right-3 pointer-events-none" />
+                <ChevronDown className="hidden md:block w-3.5 h-3.5 text-stone-400 absolute right-3 pointer-events-none" />
               </div>
 
               <button
                 type="button"
                 onClick={() => handleOpenRfqModal(null)}
-                title={
-                  customer
-                    ? "Ajukan Penawaran Proyek (RFQ) ke Sales ERP"
-                    : "Sign In untuk Mengajukan Penawaran Proyek (RFQ)"
-                }
+                title={customer ? "Kirim Inquiry ke Sales ERP" : "Masuk untuk Kirim Inquiry"}
                 className="group shop-filter hidden md:inline-flex items-center gap-2"
               >
                 <span className="w-6 h-6 rounded-full bg-black/5 flex items-center justify-center transition-colors shrink-0">
                   <FileText className="w-3.5 h-3.5" />
                 </span>
-                <span className="tracking-tight">Ajukan RFQ Proyek</span>
+                <span className="tracking-tight">Kirim Inquiry</span>
                 <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" />
               </button>
             </div>
@@ -1127,10 +1197,10 @@ export default function Shop() {
               <>
                 <span className="text-sm font-bold">{shown.length} produk</span>
                 <button
-                  className="text-sm font-bold text-[#b02524] px-2 min-h-11"
+                  className="text-sm font-semibold text-[#b02524] ml-auto px-1 min-h-11"
                   onClick={() => handleOpenRfqModal(null)}
                 >
-                  RFQ
+                  Kirim Inquiry
                 </button>
               </>
             )}
@@ -1155,7 +1225,11 @@ export default function Shop() {
             ))}
             <button
               aria-pressed={savedOnly}
-              className="shop-filter inline-flex gap-2 items-center ml-auto"
+              className={
+                mobile && !savedOnly
+                  ? "hidden"
+                  : "shop-filter inline-flex gap-2 items-center ml-auto"
+              }
               onClick={() => {
                 setSavedOnly(!savedOnly);
                 if (!savedOnly) wishlist.refresh();
@@ -1236,7 +1310,7 @@ export default function Shop() {
                   className="group w-full sm:w-auto px-5 py-3 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl font-bold text-xs uppercase tracking-wider transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>Minta penawaran</span>
+                  <span>Kirim Inquiry</span>
                   <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                 </button>
               </div>

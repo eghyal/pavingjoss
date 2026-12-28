@@ -155,7 +155,7 @@ function SocialProductSlide({
     if (g.lockedAxis === "H") {
       if (e.clientX - g.startX >= SWIPE_THRESHOLD) {
         if (onSwipeAddCart(product))
-          showActionFeedback("CART", isB2B ? "Ajukan RFQ Proyek" : "Ditambahkan ke Keranjang");
+          showActionFeedback("CART", isB2B ? "Kirim Inquiry" : "Ditambahkan ke Keranjang");
       } else if (e.clientX - g.startX <= -SWIPE_THRESHOLD) {
         saveRequested.current = !wishlisted;
         onSwipeAddWishlist(product);
@@ -362,10 +362,10 @@ function SocialProductSlide({
                   if (onSwipeAddCart(product))
                     showActionFeedback(
                       "CART",
-                      isB2B ? "Ajukan RFQ Proyek" : "Ditambahkan ke Keranjang",
+                      isB2B ? "Kirim Inquiry" : "Ditambahkan ke Keranjang",
                     );
                 }}
-                aria-label={isB2B ? `Ajukan RFQ ${product.name}` : `Beli ${product.name}`}
+                aria-label={isB2B ? `Kirim Inquiry ${product.name}` : `Beli ${product.name}`}
                 className="flex-1 min-w-0 h-11 px-3 rounded-lg bg-[#b02524] hover:bg-[#961f1e] border border-[#b02524] text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer touch-manipulation"
               >
                 {isB2B ? (
@@ -373,7 +373,7 @@ function SocialProductSlide({
                 ) : (
                   <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span className="truncate">{isB2B ? "RFQ" : "Beli"}</span>
+                <span className="truncate">{isB2B ? "Inquiry" : "Beli"}</span>
               </button>
             </div>
           </div>
@@ -466,7 +466,7 @@ export function MobileSocialShopFeed({
     <div
       data-lenis-prevent
       ref={containerRef}
-      className="h-[calc(100dvh-60px)] min-h-[320px] w-full max-w-full overflow-y-auto overflow-x-hidden snap-y snap-mandatory overscroll-y-contain scrollbar-none bg-[#f6f5f2] relative"
+      className="h-[calc(100dvh-60px)] min-h-[320px] w-full max-w-full overflow-y-auto overflow-x-hidden snap-y snap-mandatory scrollbar-none bg-[#f6f5f2] relative"
     >
       {products.map((product) => (
         <SocialProductSlide

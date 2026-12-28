@@ -1,0 +1,119 @@
+.shop-tour[open] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  border: 0;
+  overflow: hidden;
+  color: #1c1917;
+}
+.shop-tour::backdrop {
+  background: transparent;
+}
+html:has(.shop-tour[open]) {
+  overflow: hidden;
+}
+.shop-spotlight {
+  position: absolute;
+  inset: 12% 4% 36%;
+  border-radius: 24px;
+  box-shadow: 0 0 0 200vmax #0e090999;
+  transition:
+    inset 0.4s ease,
+    border-radius 0.4s ease;
+}
+.shop-spotlight[data-step="1"] {
+  inset: 8% 2% 53%;
+}
+.shop-spotlight[data-step="2"] {
+  inset: 8% 3% 46%;
+}
+.shop-spotlight[data-step="3"] {
+  inset: 8% 3% 57%;
+  border-radius: 24px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-spotlight {
+    transition: none;
+  }
+}
+.shop-login-scene {
+  position: relative;
+  background: linear-gradient(#661326, #b02524 40%, #ffb783 78%);
+  height: clamp(230px, 40dvh, 430px);
+  overflow: hidden;
+  border-radius: 0 0 32px 32px;
+}
+.shop-login-scene strong {
+  position: absolute;
+  top: 10%;
+  left: 7%;
+  font-size: clamp(30px, 9vw, 44px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: white;
+  z-index: 1;
+}
+.shop-login-scene svg {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shop-login-scene strong {
+    animation: shop-title 0.32s ease-out;
+  }
+  @keyframes shop-title {
+    from {
+      opacity: 0;
+      transform: scale(0.92);
+    }
+  }
+}
+
+.shop-mark {
+  display: grid;
+  place-content: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  background: #cb100d;
+  border-radius: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shop-mark path {
+    transform-box: fill-box;
+    animation: pj-draw 0.55s ease-in-out both;
+  }
+  .shop-mark path + path {
+    animation: pj-rise 0.55s 0.2s ease-in-out both;
+  }
+  @keyframes pj-draw {
+    from {
+      clip-path: inset(0 0 100% 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+  @keyframes pj-rise {
+    from {
+      clip-path: inset(100% 0 0 0);
+    }
+    to {
+      clip-path: inset(0);
+    }
+  }
+}
+@media (max-height: 460px) {
+  .shop-tour > div:last-child {
+    top: auto;
+    bottom: 8px;
+    max-height: 55dvh;
+    overflow: auto;
+  }
+}

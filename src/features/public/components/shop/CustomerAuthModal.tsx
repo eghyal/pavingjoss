@@ -272,8 +272,7 @@ export function CustomerAuthModal({
           setAuthMode("SIGN_IN");
           resetOtpChallengeState();
           setErrorMsg(
-            json.error ||
-              "Akun sudah terdaftar. Dialihkan ke tab Masuk untuk verifikasi OTP.",
+            json.error || "Akun sudah terdaftar. Dialihkan ke tab Masuk untuk verifikasi OTP.",
           );
           return;
         }
@@ -459,19 +458,18 @@ export function CustomerAuthModal({
       } catch {}
 
       try {
-        if (!payload.success || !payload.access_token ||
-            (payload.provider && payload.provider.toUpperCase() !== "GOOGLE")) {
-          setErrorMsg(
-            payload.error || "Masuk dengan Google dibatalkan atau gagal.",
-          );
+        if (
+          !payload.success ||
+          !payload.access_token ||
+          (payload.provider && payload.provider.toUpperCase() !== "GOOGLE")
+        ) {
+          setErrorMsg(payload.error || "Masuk dengan Google dibatalkan atau gagal.");
           return;
         }
 
         await exchangeGoogle({ access_token: payload.access_token });
       } catch (err: any) {
-        setErrorMsg(
-          err?.message || "Terjadi kendala saat menyelesaikan login Google.",
-        );
+        setErrorMsg(err?.message || "Terjadi kendala saat menyelesaikan login Google.");
       } finally {
         setOauthLoadingProvider(null);
       }
@@ -560,10 +558,7 @@ export function CustomerAuthModal({
       });
 
       if (error || !data?.url) {
-        throw new Error(
-          error?.message ||
-            "Provider Google belum aktif pada proyek Supabase ini.",
-        );
+        throw new Error(error?.message || "Provider Google belum aktif pada proyek Supabase ini.");
       }
 
       if (settled) return;
@@ -584,7 +579,9 @@ export function CustomerAuthModal({
     }
   };
 
-  async function exchangeGoogle(credential: { access_token: string } | { id_token: string; nonce: string }) {
+  async function exchangeGoogle(
+    credential: { access_token: string } | { id_token: string; nonce: string },
+  ) {
     const res = await fetch("/api/shop/auth/oauth/exchange", {
       method: "POST",
       credentials: "include",
@@ -629,11 +626,13 @@ export function CustomerAuthModal({
     let receivedCredential = false;
 
     void (async () => {
-      const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-        (value) => value.toString(16).padStart(2, "0")).join("");
+      const nonce = Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) =>
+        value.toString(16).padStart(2, "0"),
+      ).join("");
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
-      const providerNonce = Array.from(new Uint8Array(digest),
-        (value) => value.toString(16).padStart(2, "0")).join("");
+      const providerNonce = Array.from(new Uint8Array(digest), (value) =>
+        value.toString(16).padStart(2, "0"),
+      ).join("");
       const google = await loadShopGoogleIdentity();
       if (!active) return;
       google.initialize({
@@ -644,7 +643,8 @@ export function CustomerAuthModal({
           receivedCredential = true;
           setOauthLoadingProvider("GOOGLE");
           setErrorMsg(null);
-          void exchangeGoogleRef.current({ id_token: credential, nonce })
+          void exchangeGoogleRef
+            .current({ id_token: credential, nonce })
             .catch(() => {
               if (!active) return;
               setGisReady(false);
@@ -657,8 +657,12 @@ export function CustomerAuthModal({
         },
       });
       google.renderButton(target, {
-        type: "standard", theme: "outline", size: "large", text: "continue_with",
-        locale: "id", width: Math.min(400, target.clientWidth || 280),
+        type: "standard",
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        locale: "id",
+        width: Math.min(400, target.clientWidth || 280),
       });
       setGisReady(true);
     })().catch(() => {
@@ -671,12 +675,11 @@ export function CustomerAuthModal({
     };
   }, [isOpen, step]);
 
-  const productPrice =
-    pendingProduct?.product
-      ? (pendingProduct.product.promo_price > 0
-          ? pendingProduct.product.promo_price
-          : pendingProduct.product.unit_price) * (pendingProduct.qty || 1)
-      : 0;
+  const productPrice = pendingProduct?.product
+    ? (pendingProduct.product.promo_price > 0
+        ? pendingProduct.product.promo_price
+        : pendingProduct.product.unit_price) * (pendingProduct.qty || 1)
+    : 0;
 
   return (
     <Modal
@@ -687,8 +690,34 @@ export function CustomerAuthModal({
       className="max-w-lg rounded-2xl overflow-hidden text-stone-900"
       contentClassName="p-0"
     >
-      {/* Header Ribbon */}
-      <div className="h-1.5 bg-gradient-to-r from-[#b02524] via-rose-600 to-amber-500" />
+      {step !== "OTP" && (
+        <div className="shop-login-scene md:hidden">
+          <strong key={authMode}>{authMode === "REGISTER" ? "Buat Akun" : "Masuk"}</strong>
+          <svg viewBox="0 0 400 220" aria-hidden="true">
+            <circle cx="299" cy="55" r="46" fill="#ffe2ad" />
+            <path fill="#e36747" d="M0 48Q45 10 190 80T400 30V220H0Z" />
+            <path fill="#ab3438" d="M0 110Q120 25 230 102T400 70V220H0Z" />
+            <path fill="#f99b6b" d="M0 118H400V220H0Z" />
+            <path fill="#70172a" d="M0 140L210 194L400 123V220H0Z" />
+            <g stroke="#521327">
+              {[94, 286].map((x) => (
+                <g key={x}>
+                  <path strokeWidth="6" d={`M${x} 50v110`} />
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <path
+                      key={i}
+                      fill="none"
+                      d={`M${x - 98 + i * 17} 118L${x} ${52 + i * 9}L${x + 98 - i * 17} 118`}
+                    />
+                  ))}
+                </g>
+              ))}
+              <path d="M0 118H400" strokeWidth="7" />
+            </g>
+          </svg>
+        </div>
+      )}
+      <div className="hidden md:block h-1.5 bg-gradient-to-r from-[#b02524] via-rose-600 to-amber-500" />
 
       <div className="p-5 sm:p-6 space-y-4">
         {/* Header */}
@@ -698,27 +727,27 @@ export function CustomerAuthModal({
               {step === "OTP"
                 ? "Verifikasi Kode OTP (6 Digit)"
                 : isOpenRfqAction
-                ? "Masuk Akun untuk Mengajukan RFQ Proyek"
-                : isOpenOrdersAction
-                ? "Masuk Akun untuk Melihat Pesanan Saya"
-                : isViewDetailAction
-                ? "Masuk Akun untuk Melihat Detail"
-                : hasPendingProduct
-                ? "Verifikasi Kontak & Identitas Pemesan"
-                : "Akun Pelanggan Toko Pabrik"}
+                  ? "Masuk untuk Kirim Inquiry"
+                  : isOpenOrdersAction
+                    ? "Masuk Akun untuk Melihat Pesanan Saya"
+                    : isViewDetailAction
+                      ? "Masuk Akun untuk Melihat Detail"
+                      : hasPendingProduct
+                        ? "Verifikasi Kontak & Identitas Pemesan"
+                        : "Akun Pelanggan Toko Pabrik"}
             </h3>
             <p className="text-xs text-stone-500 mt-0.5">
               {step === "OTP"
                 ? `Demi keamanan akun, konfirmasikan kode OTP yang dikirim ke ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"} Anda.`
                 : isOpenRfqAction
-                ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk mengajukan penawaran proyek (RFQ)."
-                : isOpenOrdersAction
-                ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk melihat riwayat pesanan & invoice."
-                : isViewDetailAction
-                ? "Masuk dengan Google atau OTP untuk membuka spesifikasi teknis dan penawaran pabrik."
-                : hasPendingProduct
-                ? "Masuk sekali via Google atau OTP untuk harga pabrik resmi, PPN, dan pelacakan pengiriman."
-                : "Masuk cepat menggunakan Google atau daftar dengan verifikasi OTP WhatsApp / Email."}
+                  ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk mengirim inquiry."
+                  : isOpenOrdersAction
+                    ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk melihat riwayat pesanan & invoice."
+                    : isViewDetailAction
+                      ? "Masuk dengan Google atau OTP untuk membuka spesifikasi teknis dan penawaran pabrik."
+                      : hasPendingProduct
+                        ? "Masuk sekali via Google atau OTP untuk harga pabrik resmi, PPN, dan pelacakan pengiriman."
+                        : "Masuk cepat menggunakan Google atau daftar dengan verifikasi OTP WhatsApp / Email."}
             </p>
           </div>
           <button
@@ -827,32 +856,34 @@ export function CustomerAuthModal({
 
         {step === "FORM" ? (
           <div className="space-y-3.5">
-
             <div className="space-y-2">
               <div ref={googleButton} className="flex justify-center" />
-              {!gisReady && <button
-                type="button"
-                data-testid="oauth-google-signin-btn"
-                disabled={loading || oauthLoadingProvider !== null}
-                onClick={() => handleQuickOAuthSignIn("GOOGLE")}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 active:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold flex items-center justify-center gap-2.5 shadow-2xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {oauthLoadingProvider === "GOOGLE" ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-stone-600" />
-                    <span>Menghubungkan ke Google...</span>
-                  </>
-                ) : (
-                  <>
-                    <GoogleLogoSvg />
-                    <span>Lanjutkan dengan Google</span>
-                  </>
-                )}
-              </button>}
+              {!gisReady && (
+                <button
+                  type="button"
+                  data-testid="oauth-google-signin-btn"
+                  disabled={loading || oauthLoadingProvider !== null}
+                  onClick={() => handleQuickOAuthSignIn("GOOGLE")}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 active:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold flex items-center justify-center gap-2.5 shadow-2xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {oauthLoadingProvider === "GOOGLE" ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-stone-600" />
+                      <span>Menghubungkan ke Google...</span>
+                    </>
+                  ) : (
+                    <>
+                      <GoogleLogoSvg />
+                      <span>Lanjutkan dengan Google</span>
+                    </>
+                  )}
+                </button>
+              )}
 
               {oauthLoadingProvider && (
                 <p className="text-[11px] text-center text-stone-500">
-                  Selesaikan masuk akun pada jendela popup Google (halaman toko tidak akan dimuat ulang).
+                  Selesaikan masuk akun pada jendela popup Google (halaman toko tidak akan dimuat
+                  ulang).
                 </p>
               )}
             </div>
@@ -866,129 +897,28 @@ export function CustomerAuthModal({
             </div>
 
             <form onSubmit={handleFormSubmit} className="space-y-3">
-            {authMode === "REGISTER" ? (
-              <>
-                <div>
-                  <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                    Nama Lengkap / PIC Proyek <span className="text-[#b02524]">*</span>
-                  </label>
-                  <div className="relative">
-                    <User className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Nama Anda atau PIC Purchasing"
-                      className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                    Nomor WhatsApp Aktif <span className="text-[#b02524]">*</span>
-                  </label>
-                  <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="08xxxxxxxxxx atau +628xxxxxxxxxx"
-                      className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium font-mono placeholder:text-stone-400"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-stone-700">
-                        Email Bisnis <span className="text-[#b02524]">*</span>
-                      </label>
-                      {isCorporateEmail && (
-                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                          <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> B2B
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
-                      <input
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="nama@perusahaan.com"
-                        className="w-full pl-8 pr-2.5 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
-                      />
-                    </div>
-                  </div>
-
+              {authMode === "REGISTER" ? (
+                <>
                   <div>
                     <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                      Nama Perusahaan / Instansi <span className="text-[#b02524]">*</span>
+                      Nama Lengkap / PIC Proyek <span className="text-[#b02524]">*</span>
                     </label>
                     <div className="relative">
-                      <Building2 className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
+                      <User className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
                       <input
                         type="text"
                         required
-                        value={company}
-                        onChange={(e) => setCompany(e.target.value)}
-                        placeholder="PT / CV / Dinas / Proyek"
-                        className="w-full pl-8 pr-2.5 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Nama Anda atau PIC Purchasing"
+                        className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
                       />
                     </div>
                   </div>
-                </div>
-              </>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label className="text-[11px] font-semibold text-stone-700 block mb-1.5">
-                    Pilih Saluran Verifikasi Masuk
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtpChannel("WHATSAPP");
-                        setErrorMsg(null);
-                      }}
-                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        otpChannel === "WHATSAPP"
-                          ? "bg-stone-900 text-white border-stone-900"
-                          : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
-                      }`}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>WhatsApp</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtpChannel("EMAIL");
-                        setErrorMsg(null);
-                      }}
-                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        otpChannel === "EMAIL"
-                          ? "bg-stone-900 text-white border-stone-900"
-                          : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
-                      }`}
-                    >
-                      <Mail className="w-3.5 h-3.5" />
-                      <span>Email</span>
-                    </button>
-                  </div>
-                </div>
 
-                {otpChannel === "WHATSAPP" ? (
                   <div>
                     <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                      Nomor WhatsApp Terdaftar <span className="text-[#b02524]">*</span>
+                      Nomor WhatsApp Aktif <span className="text-[#b02524]">*</span>
                     </label>
                     <div className="relative">
                       <Phone className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
@@ -997,121 +927,222 @@ export function CustomerAuthModal({
                         required
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        placeholder="08xxxxxxxxxx"
+                        placeholder="08xxxxxxxxxx atau +628xxxxxxxxxx"
                         className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium font-mono placeholder:text-stone-400"
                       />
                     </div>
                   </div>
-                ) : (
-                  <div>
-                    <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                      Email Terdaftar <span className="text-[#b02524]">*</span>
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
-                      <input
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="nama@perusahaan.com"
-                        className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
-                      />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-stone-700">
+                          Email Bisnis <span className="text-[#b02524]">*</span>
+                        </label>
+                        {isCorporateEmail && (
+                          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> B2B
+                          </span>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="nama@perusahaan.com"
+                          className="w-full pl-8 pr-2.5 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-stone-700 block mb-1">
+                        Nama Perusahaan / Instansi <span className="text-[#b02524]">*</span>
+                      </label>
+                      <div className="relative">
+                        <Building2 className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
+                        <input
+                          type="text"
+                          required
+                          value={company}
+                          onChange={(e) => setCompany(e.target.value)}
+                          placeholder="PT / CV / Dinas / Proyek"
+                          className="w-full pl-8 pr-2.5 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                        />
+                      </div>
                     </div>
                   </div>
-                )}
-              </div>
-            )}
-
-            {/* Channel Selector during Registration */}
-            {authMode === "REGISTER" && (
-              <div className="pt-1">
-                <label className="text-[11px] font-semibold text-stone-700 block mb-1.5">
-                  Kirim Kode OTP Verifikasi Melalui
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOtpChannel("WHATSAPP")}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      otpChannel === "WHATSAPP"
-                        ? "bg-stone-900 text-white border-stone-900"
-                        : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
-                    }`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>OTP WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOtpChannel("EMAIL")}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      otpChannel === "EMAIL"
-                        ? "bg-stone-900 text-white border-stone-900"
-                        : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
-                    }`}
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>OTP Email</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* PDP Consent Checkboxes (shown on Register; Sign-In implies previously granted account consent) */}
-            {authMode === "REGISTER" && (
-              <div className="pt-1.5 space-y-2 border-t border-stone-100 mt-2">
-                <label className="flex items-start gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={consentTerms}
-                    onChange={(e) => setConsentTerms(e.target.checked)}
-                    className="mt-0.5 w-3.5 h-3.5 rounded text-[#b02524] border-stone-300 focus:ring-0 cursor-pointer"
-                  />
-                  <span className="text-[10.5px] text-stone-600 leading-tight">
-                    Saya menyetujui Ketentuan Layanan & Kebijakan Privasi (UU PDP No. 27/2022).{" "}
-                    <span className="text-red-500">*</span>
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={consentProfiling}
-                    onChange={(e) => setConsentProfiling(e.target.checked)}
-                    className="mt-0.5 w-3.5 h-3.5 rounded text-[#b02524] border-stone-300 focus:ring-0 cursor-pointer"
-                  />
-                  <span className="text-[10.5px] text-stone-500 leading-tight">
-                    Dapatkan penawaran harga khusus proyek, kalkulasi estimasi kebutuhan material,
-                    dan rekomendasi teknis produk berstandar SNI.
-                  </span>
-                </label>
-              </div>
-            )}
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full mt-3 min-h-[44px] py-2.5 px-4 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Mengirim Kode OTP...</span>
                 </>
               ) : (
-                <>
-                  <span>
-                    {authMode === "REGISTER"
-                      ? `Kirim OTP & Daftar via ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"}`
-                      : `Kirim Kode OTP ke ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"}`}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-[11px] font-semibold text-stone-700 block mb-1.5">
+                      Pilih Saluran Verifikasi Masuk
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpChannel("WHATSAPP");
+                          setErrorMsg(null);
+                        }}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          otpChannel === "WHATSAPP"
+                            ? "bg-stone-900 text-white border-stone-900"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpChannel("EMAIL");
+                          setErrorMsg(null);
+                        }}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          otpChannel === "EMAIL"
+                            ? "bg-stone-900 text-white border-stone-900"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                        }`}
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Email</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {otpChannel === "WHATSAPP" ? (
+                    <div>
+                      <label className="text-[11px] font-semibold text-stone-700 block mb-1">
+                        Nomor WhatsApp Terdaftar <span className="text-[#b02524]">*</span>
+                      </label>
+                      <div className="relative">
+                        <Phone className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
+                        <input
+                          type="tel"
+                          required
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder="08xxxxxxxxxx"
+                          className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium font-mono placeholder:text-stone-400"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-[11px] font-semibold text-stone-700 block mb-1">
+                        Email Terdaftar <span className="text-[#b02524]">*</span>
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-3" />
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="nama@perusahaan.com"
+                          className="w-full pl-8.5 pr-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
-            </button>
-          </form>
+
+              {/* Channel Selector during Registration */}
+              {authMode === "REGISTER" && (
+                <div className="pt-1">
+                  <label className="text-[11px] font-semibold text-stone-700 block mb-1.5">
+                    Kirim Kode OTP Verifikasi Melalui
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOtpChannel("WHATSAPP")}
+                      className={`min-h-[42px] px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        otpChannel === "WHATSAPP"
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>OTP WhatsApp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOtpChannel("EMAIL")}
+                      className={`min-h-[42px] px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        otpChannel === "EMAIL"
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                      }`}
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>OTP Email</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* PDP Consent Checkboxes (shown on Register; Sign-In implies previously granted account consent) */}
+              {authMode === "REGISTER" && (
+                <div className="pt-1.5 space-y-2 border-t border-stone-100 mt-2">
+                  <label className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={consentTerms}
+                      onChange={(e) => setConsentTerms(e.target.checked)}
+                      className="mt-0.5 w-3.5 h-3.5 rounded text-[#b02524] border-stone-300 focus:ring-0 cursor-pointer"
+                    />
+                    <span className="text-[10.5px] text-stone-600 leading-tight">
+                      Saya menyetujui Ketentuan Layanan & Kebijakan Privasi (UU PDP No. 27/2022).{" "}
+                      <span className="text-red-500">*</span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={consentProfiling}
+                      onChange={(e) => setConsentProfiling(e.target.checked)}
+                      className="mt-0.5 w-3.5 h-3.5 rounded text-[#b02524] border-stone-300 focus:ring-0 cursor-pointer"
+                    />
+                    <span className="text-[10.5px] text-stone-500 leading-tight">
+                      Dapatkan penawaran harga khusus proyek, kalkulasi estimasi kebutuhan material,
+                      dan rekomendasi teknis produk berstandar SNI.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {/* Submit Button */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-3 min-h-[44px] py-2.5 px-4 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Mengirim Kode OTP...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {authMode === "REGISTER"
+                        ? `Kirim OTP & Daftar via ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"}`
+                        : `Kirim Kode OTP ke ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"}`}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </button>
+            </form>
           </div>
         ) : (
           <form onSubmit={handleVerifyOtp} className="space-y-3.5">
@@ -1194,9 +1225,7 @@ export function CustomerAuthModal({
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>
-                  {resendCooldown > 0
-                    ? `Kirim Ulang (${resendCooldown}d)`
-                    : "Kirim Ulang Kode OTP"}
+                  {resendCooldown > 0 ? `Kirim Ulang (${resendCooldown}d)` : "Kirim Ulang Kode OTP"}
                 </span>
               </button>
             </div>

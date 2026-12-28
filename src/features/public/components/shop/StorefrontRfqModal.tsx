@@ -88,7 +88,7 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
       isOpen={isOpen}
       onClose={handleClose}
       maxWidth="2xl"
-      title="Penawaran proyek"
+      title="Kirim Inquiry"
     >
       <div className="space-y-5 text-stone-800">
         {selectedProduct && !bundle && (
