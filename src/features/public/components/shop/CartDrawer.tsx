@@ -1,5 +1,5 @@
 import {purchaseIssue} from "@/utils/shopPurchase";
-import {ShopEmpty} from "./ShopEmpty";
+import {ShopEmpty, emptyAction} from "./ShopEmpty";
 import React, { useState, useEffect } from "react";
 import {
   X,
@@ -342,13 +342,13 @@ export function CartDrawer({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 divide-y divide-stone-100 min-h-[160px]">
           {items.length === 0 ? (
             <div className="h-full py-10 flex flex-col items-center justify-center text-center px-4">
-              <div className="w-12 h-12 rounded-2xl bg-stone-100 flex items-center justify-center mb-2.5 text-stone-400">
+              <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center mb-2.5 text-neutral-400">
                 <ShoppingBag className="w-6 h-6" />
               </div>
               <ShopEmpty title="Keranjang masih kosong" detail="Pilih produk dari katalog." />
               <button
                 onClick={onClose}
-                className="px-4 py-2 bg-[#b02524] hover:bg-[#8e1d1c] text-white text-xs font-bold rounded-lg transition-all cursor-pointer"
+                className={"px-4 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer" + emptyAction}
               >
                 Lanjut belanja
               </button>

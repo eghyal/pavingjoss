@@ -436,8 +436,8 @@ export function MobileSocialShopFeed({
 
   if (products.length === 0) {
     return (
-      <div className="h-[calc(100dvh-60px)] min-h-[320px] w-full max-w-full overflow-hidden bg-[#faf9f6] flex flex-col items-center justify-center p-6 pb-24 text-center text-stone-900 space-y-4">
-        <div className="w-14 h-14 rounded-2xl bg-white border border-stone-200 flex items-center justify-center text-stone-500 shadow-2xs">
+      <div className="h-[calc(100dvh-60px)] min-h-[320px] w-full max-w-full overflow-hidden bg-neutral-50 flex flex-col items-center justify-center p-6 pb-24 text-center text-neutral-900 space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-white border border-neutral-200 flex items-center justify-center text-neutral-500 shadow-2xs">
           <Package className="w-7 h-7" />
         </div>
         <ShopEmpty title="Belum ada produk pilihan" detail="Jelajahi pilihan di katalog." catalog={onOpenCatalog} inquiry={onInquiry}/>

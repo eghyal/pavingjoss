@@ -95,7 +95,7 @@ export function ProductReviews({
         </p>
       )}
       {!signedIn ? (
-        <button className="font-bold text-red-700" onClick={login}>
+        <button className={reviews?.summary.review_count === 0 ? "font-bold text-neutral-950" : "font-bold text-red-700"} onClick={login}>
           Masuk untuk memberi ulasan
         </button>
       ) : (

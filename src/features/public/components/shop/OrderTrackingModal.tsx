@@ -1,3 +1,4 @@
+import {emptyAction} from "./ShopEmpty";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   X,
@@ -790,16 +791,16 @@ export function OrderTrackingModal({
               ))}
             </div>
           ) : filteredOrders.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-stone-200/80 p-8 sm:p-10 text-center my-2">
-              <div className="w-12 h-12 rounded-2xl bg-stone-100 text-stone-500 flex items-center justify-center mx-auto mb-3">
+            <div className="bg-white rounded-2xl border border-neutral-200/80 p-8 sm:p-10 text-center my-2">
+              <div className="w-12 h-12 rounded-2xl bg-neutral-100 text-neutral-500 flex items-center justify-center mx-auto mb-3">
                 <ShoppingBag className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-bold text-stone-900">
+              <h3 className="text-base font-bold text-neutral-900">
                 {orders.length === 0
                   ? "Belum Ada Riwayat Pesanan"
                   : "Tidak Ada Pesanan pada Filter Ini"}
               </h3>
-              <p className="text-xs text-stone-500 mt-1 max-w-md mx-auto leading-relaxed">
+              <p className="text-xs text-neutral-500 mt-1 max-w-md mx-auto leading-relaxed">
                 {orders.length === 0
                   ? "Pesanan material beton dan paving block yang Anda beli akan otomatis tercatat dan dapat dipantau progres pengirimannya di halaman ini."
                   : "Coba ubah tab filter status atau kata kunci pencarian di atas."}
@@ -810,7 +811,7 @@ export function OrderTrackingModal({
                     type="button"
                     onClick={() => handleManualOrderLookup()}
                     disabled={isLookingUp}
-                    className="px-4 py-2 bg-[#b02524] hover:bg-[#961f1e] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className={"px-4 py-2 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors" + emptyAction}
                   >
                     {isLookingUp ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -448,6 +448,25 @@ export default function Shop() {
     trackProductView(product);
   }, []);
 
+  // Resolve a shared SKU independently of catalog filters and pagination.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("product");
+    if (!id || !/^[a-zA-Z0-9_-]{1,96}$/.test(id)) return;
+    const controller = new AbortController();
+    void fetch(`/api/shop/products/${encodeURIComponent(id)}`, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error();
+        const result = await res.json();
+        if (!controller.signal.aborted && result.data?.id === id) {
+          setSelectedProduct(current => current ?? result.data);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) showToast("Produk belum bisa dibuka.", "error");
+      });
+    return () => controller.abort();
+  }, []);
+
   const handleOpenRfqModal = useCallback(
     (productForRfq?: ShopProduct | null) => {
       if (!customer) {

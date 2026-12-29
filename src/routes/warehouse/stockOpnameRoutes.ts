@@ -1,3 +1,4 @@
+import { canCountWip, stockCategory } from "../../utils/stockOpname.ts";
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { requireRole, getActor, type AuthenticatedRequest, EXECUTIVE_ROLES } from "../../middleware/auth.ts";
@@ -27,7 +28,7 @@ export const stockOpnameRouter = Router();
     // ============================================================================
     // ON-DEMAND STOCK TAKING OPNAME (STO) API
     // Form Submission -> Stage 1: Warehouse SPV/Manager PIN -> Stage 2: Finance PIN
-    // Scope: Raw Materials / Non-FG Stock + WIP on WOT (Finished Goods Excluded)
+    // Scope: Warehouse stock (including FG, SP and TL) + WIP on WOT
     // ============================================================================
     function normalizeStoStatus(rawStatus?: string | null): "DRAFTED" | "PENDING_FINANCE" | "REVISION" | "AUTHORIZED" {
       const s = String(rawStatus || "").trim().toUpperCase();
@@ -37,32 +38,47 @@ export const stockOpnameRouter = Router();
       return "DRAFTED";
     }
 
-    function isExcludedFromSto(item: {
-      type?: string | null;
-      item_type?: string | null;
-      item_code?: string | null;
-      category?: string | null;
-    }): boolean {
-      const t = String(item.type || "").trim().toUpperCase();
-      const it = String(item.item_type || "").trim().toUpperCase();
-      const code = String(item.item_code || "").trim().toUpperCase();
-      const cat = String(item.category || "").trim().toUpperCase();
-      const isMachine =
-        t === "MACHINE" ||
-        it === "MACHINE" ||
-        code.startsWith("MC - ") ||
-        code.startsWith("MC-") ||
-        cat.includes("MACHIN");
-      const isFinishedGood =
-        t === "FINISH_GOOD" ||
-        t === "FINISHED" ||
-        it === "FINISH_GOOD" ||
-        it === "FINISHED" ||
-        cat === "FINISH_GOOD" ||
-        cat === "FINISHED" ||
-        code.startsWith("FG - ") ||
-        code.startsWith("FG-");
-      return isMachine || isFinishedGood;
+    const balanceColumns = `
+      COALESCE(inv.free_stock, 0) as erp_free_stock,
+      COALESCE(inv.allocated_stock, COALESCE(inv.reserved_qty, 0)) as allocated_stock,
+      COALESCE(NULLIF(inv.physical_qty, 0), COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0)) as erp_physical_qty`;
+    class StockChangedError extends Error {}
+
+    function stockSnapshotType(item: { item_type?: string; item_code?: string }) {
+      switch (stockCategory(item)) {
+        case "FG": return "FINISHED";
+        case "SP": return "SPAREPART";
+        case "TL": return "TOOL";
+        case "CS": return "CONSUMABLE";
+        default: return item.item_type || "RAW";
+      }
+    }
+
+    function loadWarehouseCatalog() {
+      const allCatalogRows = db
+        .prepare(`
+          SELECT
+            i.id as item_id,
+            i.item_code,
+            i.name as item_name,
+            i.type as item_type, i.item_type as master_type, i.machine_category,
+            i.category,
+            i.uom,
+            COALESCE(
+              (SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0),
+              NULLIF(i.unit_price, 0),
+              NULLIF(i.selling_price, 0),
+              0
+            ) as unit_price,
+            ${balanceColumns}
+          FROM items i
+          LEFT JOIN inventory inv ON i.id = inv.item_id
+          WHERE i.deleted_at IS NULL
+          ORDER BY i.item_code ASC
+        `)
+        .all() as any[];
+
+      return allCatalogRows.filter(item => stockCategory(item) !== "MC");
     }
 
     function loadActiveWotWipCatalog() {
@@ -140,7 +156,7 @@ export const stockOpnameRouter = Router();
             MAX(COALESCE(b.unit_price, 0)) as bom_unit_price,
             i.item_code,
             i.name as item_name,
-            i.type as item_type,
+            i.type as item_type, i.item_type as master_type, i.machine_category,
             i.category,
             i.uom,
             COALESCE(
@@ -180,7 +196,7 @@ export const stockOpnameRouter = Router();
 
       const bomsByProject = new Map<string, any[]>();
       for (const b of bomRows) {
-        if (isExcludedFromSto(b)) continue;
+        if (!canCountWip(b)) continue;
         const list = bomsByProject.get(b.project_id) || [];
         list.push(b);
         bomsByProject.set(b.project_id, list);
@@ -266,33 +282,7 @@ export const stockOpnameRouter = Router();
             };
           });
 
-          // Live catalog of countable Raw Materials & Non-FG Warehouse Items (strictly exclude FG & MACHINE)
-          const allCatalogRows = db
-            .prepare(`
-              SELECT
-                i.id as item_id,
-                i.item_code,
-                i.name as item_name,
-                i.type as item_type,
-                i.category,
-                i.uom,
-                COALESCE(
-                  (SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0),
-                  NULLIF(i.unit_price, 0),
-                  NULLIF(i.selling_price, 0),
-                  0
-                ) as unit_price,
-                COALESCE(inv.free_stock, 0) as erp_free_stock,
-                COALESCE(inv.allocated_stock, COALESCE(inv.reserved_qty, 0)) as allocated_stock,
-                COALESCE(NULLIF(inv.physical_qty, 0), COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0)) as erp_physical_qty
-              FROM items i
-              LEFT JOIN inventory inv ON i.id = inv.item_id
-              WHERE i.deleted_at IS NULL
-              ORDER BY i.item_code ASC
-            `)
-            .all() as any[];
-
-          const catalogItems = allCatalogRows.filter((c) => !isExcludedFromSto(c));
+          const catalogItems = loadWarehouseCatalog();
           const activeWots = loadActiveWotWipCatalog();
 
           const periodSessions = requestedPeriod
@@ -326,7 +316,7 @@ export const stockOpnameRouter = Router();
       },
     );
 
-    // Submit or Resubmit On-Demand Stock Opname Form (Raw Materials + WOT-Linked WIP)
+    // Submit or Resubmit On-Demand Stock Opname Form (Warehouse Stock + WOT-Linked WIP)
     stockOpnameRouter.post(
       "/api/inventory/sto",
       requireRole(["WAREHOUSE", "FC", "BOD", "ADMIN", "SUPERADMIN"]),
@@ -350,7 +340,7 @@ export const stockOpnameRouter = Router();
 
           if (!Array.isArray(items) || items.length === 0) {
             return res.status(400).json({
-              error: "Please add at least one Raw Material or WOT WIP item row to the Stock Opname form.",
+              error: "Please add at least one warehouse stock or WOT WIP row to the Stock Opname form.",
             });
           }
 
@@ -373,30 +363,7 @@ export const stockOpnameRouter = Router();
             }
           }
 
-          // Catalog lookup & strict Finished Goods exclusion
-          const catalogRows = db
-            .prepare(`
-              SELECT
-                i.id as item_id,
-                i.item_code,
-                i.name as item_name,
-                i.type as item_type,
-                i.category,
-                i.uom,
-                COALESCE(
-                  (SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0),
-                  NULLIF(i.unit_price, 0),
-                  NULLIF(i.selling_price, 0),
-                  0
-                ) as unit_price,
-                COALESCE(inv.free_stock, 0) as erp_free_stock,
-                COALESCE(inv.allocated_stock, COALESCE(inv.reserved_qty, 0)) as allocated_stock,
-                COALESCE(NULLIF(inv.physical_qty, 0), COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0)) as erp_physical_qty
-              FROM items i
-              LEFT JOIN inventory inv ON i.id = inv.item_id
-              WHERE i.deleted_at IS NULL
-            `)
-            .all() as any[];
+          const catalogRows = loadWarehouseCatalog();
           const catMap = new Map(catalogRows.map((c) => [c.item_id, c]));
 
           const activeWots = loadActiveWotWipCatalog();
@@ -416,18 +383,13 @@ export const stockOpnameRouter = Router();
           let rawRowsCount = 0;
           let wipRowsCount = 0;
 
+          const warehouseIds = new Set<string>();
           const preparedRows: any[] = [];
           for (const row of items) {
             const cat = catMap.get(row.item_id);
             if (!cat) {
               return res.status(400).json({
                 error: `Material item '${row.item_code || row.item_id}' was not found in the master catalog.`,
-              });
-            }
-
-            if (isExcludedFromSto(cat)) {
-              return res.status(400).json({
-                error: `Finished Goods and Machines (${cat.item_code}) are excluded from Stock Opname. Only Raw Materials and WIP on WOT are allowed.`,
               });
             }
 
@@ -445,6 +407,9 @@ export const stockOpnameRouter = Router();
             let alloc = 0;
 
             if (lineType === "WIP_WOT") {
+              if (!canCountWip(cat)) {
+                return res.status(400).json({ error: "Count finished goods as warehouse stock, not WOT WIP." });
+              }
               const matchedWot = row.wot_id ? wotMap.get(String(row.wot_id)) : null;
               wotId = String(row.wot_id || matchedWot?.wot_id || "").trim() || null;
               wotNumber =
@@ -467,13 +432,20 @@ export const stockOpnameRouter = Router();
                   : Number(wotMat?.expected_wip_qty ?? 0);
               wipRowsCount++;
             } else {
+              if (warehouseIds.has(cat.item_id)) {
+                return res.status(400).json({ error: `Duplicate warehouse SKU: ${cat.item_code}.` });
+              }
+              warehouseIds.add(cat.item_id);
               benchmarkQty = Number(cat.erp_physical_qty || 0);
               erpFree = Number(cat.erp_free_stock || 0);
               alloc = Number(cat.allocated_stock || 0);
               rawRowsCount++;
             }
 
-            const realPhys = Math.max(0, Number(row.real_physical_qty ?? benchmarkQty));
+            const realPhys = Number(row.real_physical_qty ?? benchmarkQty);
+            if (!Number.isFinite(realPhys) || realPhys < 0) {
+              return res.status(400).json({ error: "Physical quantity must be a non-negative number." });
+            }
             const unitPrice = Number(cat.unit_price || row.unit_price || 0);
             const varQty = Math.round((realPhys - benchmarkQty) * 1000) / 1000;
             const varVal = Math.round(varQty * unitPrice * 100) / 100;
@@ -497,7 +469,7 @@ export const stockOpnameRouter = Router();
               item_id: cat.item_id,
               item_code: cat.item_code,
               item_name: cat.item_name,
-              item_type: cat.item_type || "RAW",
+              item_type: stockSnapshotType(cat),
               category: cat.category || cat.item_type || "RAW",
               uom: cat.uom || "PCS",
               unit_price: unitPrice,
@@ -626,7 +598,7 @@ export const stockOpnameRouter = Router();
             existingSession ? "STO_RESUBMITTED" : "STO_FORM_SUBMITTED",
             "INVENTORY",
             sessionId,
-            `Submitted Stock Opname ${stoNumber} (${targetDate}): ${rawRowsCount} Raw + ${wipRowsCount} WOT WIP rows, net variance Rp ${netVarianceValue}`,
+            `Submitted Stock Opname ${stoNumber} (${targetDate}): ${rawRowsCount} stock + ${wipRowsCount} WOT WIP rows, net variance Rp ${netVarianceValue}`,
           );
 
           res.json({
@@ -858,7 +830,7 @@ export const stockOpnameRouter = Router();
       },
     );
 
-    // Stage 2: Finance / FC Final Authorization with Daily PIN (Adjusts Stock + Posts 1104 Raw & 1105 WIP GL Variance)
+    // Stage 2: Finance / FC Final Authorization with Daily PIN (Adjusts Stock + Posts 1103 FG, 1104 stock & 1105 WIP GL Variance)
     stockOpnameRouter.post(
       "/api/inventory/sto/:id/authorize",
       requireRole(["FINANCE", "FC", "BOD", "ADMIN", "SUPERADMIN"]),
@@ -940,6 +912,8 @@ export const stockOpnameRouter = Router();
             .prepare("SELECT * FROM sto_session_items WHERE sto_id = ?")
             .all(session.id) as any[];
 
+          let fgGain = 0;
+          let fgLoss = 0;
           let rmGain = 0;
           let rmLoss = 0;
           let wipGain = 0;
@@ -964,6 +938,11 @@ export const stockOpnameRouter = Router();
               throw new Error("Stock Opname session was already authorized.");
             }
 
+            const currentBalance = db.prepare(`
+              SELECT ${balanceColumns} FROM items i
+              LEFT JOIN inventory inv ON inv.item_id = i.id
+              WHERE i.id = ? AND i.deleted_at IS NULL
+            `);
             const updInv = db.prepare(`
               INSERT INTO inventory (item_id, physical_qty, free_stock, allocated_stock, available_qty)
               VALUES (?, ?, ?, ?, ?)
@@ -1011,11 +990,19 @@ export const stockOpnameRouter = Router();
                 if (varVal > 0) wipGain += varVal;
                 else if (varVal < 0) wipLoss += Math.abs(varVal);
               } else {
-                // Warehouse Raw Material / Non-FG stock: update physical warehouse balance & post to 1104 Raw Material Inventory
+                // Warehouse balances post to 1103 for FG and 1104 for other stock.
                 const realPhys = Math.max(0, Number(item.real_physical_qty || 0));
                 const alloc = Math.max(0, Number(item.allocated_stock || 0));
                 const newFree = Math.max(0, Math.round((realPhys - alloc) * 1000) / 1000);
 
+                // Orders or transfers may have changed the balance during approval.
+                const current = currentBalance.get(item.item_id) as
+                  | { erp_physical_qty: number; allocated_stock: number; erp_free_stock: number }
+                  | undefined;
+                if (!current || current.erp_physical_qty !== item.erp_physical_qty ||
+                    current.allocated_stock !== alloc || current.erp_free_stock !== item.erp_free_stock) {
+                  throw new StockChangedError(`Stock changed for ${item.item_code}. Return the form for a recount.`);
+                }
                 updInv.run(item.item_id, realPhys, newFree, alloc, newFree);
                 updItemMaster.run(newFree, item.item_id);
                 adjustLocationStockDelta(db, {
@@ -1039,7 +1026,10 @@ export const stockOpnameRouter = Router();
                 );
                 adjustedCount++;
 
-                if (varVal > 0) rmGain += varVal;
+                if (stockCategory(item) === "FG") {
+                  if (varVal > 0) fgGain += varVal;
+                  else fgLoss += Math.abs(varVal);
+                } else if (varVal > 0) rmGain += varVal;
                 else if (varVal < 0) rmLoss += Math.abs(varVal);
               }
             }
@@ -1047,6 +1037,8 @@ export const stockOpnameRouter = Router();
             journalNumber = postStoVarianceJournal(db, {
               sto_id: session.id,
               sto_number: session.sto_number,
+              fg_gain: fgGain,
+              fg_loss: fgLoss,
               rm_gain: rmGain,
               rm_loss: rmLoss,
               wip_gain: wipGain,
@@ -1100,7 +1092,7 @@ export const stockOpnameRouter = Router();
             "STO_AUTHORIZED",
             "INVENTORY",
             session.id,
-            `Finance authorized STO ${session.sto_number}: ${adjustedCount} items adjusted (RM + WIP), GL ${journalNumber || "No Variance"}`,
+            `Finance authorized STO ${session.sto_number}: ${adjustedCount} items adjusted (Warehouse + WIP), GL ${journalNumber || "No Variance"}`,
           );
 
           res.json({
@@ -1111,6 +1103,7 @@ export const stockOpnameRouter = Router();
             journal_entry_number: journalNumber,
           });
         } catch (err: any) {
+          if (err instanceof StockChangedError) return res.status(409).json({ error: err.message });
           console.error("POST /api/inventory/sto/:id/authorize error:", err);
           const msg = err?.message || "Failed to authorize Stock Opname session";
           res.status(msg.includes("PERIOD") ? 400 : 500).json({ error: msg });

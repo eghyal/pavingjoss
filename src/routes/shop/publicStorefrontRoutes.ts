@@ -558,7 +558,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         "no-store, no-cache, must-revalidate, proxy-revalidate",
       );
       const { id } = req.params;
-      const item = db.prepare(`
+      const detailSql = `
         SELECT 
           i.id,
           (SELECT AVG(rating) FROM shop_product_reviews r WHERE r.item_id=i.id) AS rating,
@@ -573,6 +573,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           COALESCE(i.unit_price, 0) as unit_price,
           ${shopPromotionSql} as promo_price,
           COALESCE(i.shop_weight_kg, 2.5) as weight_kg,
+          i.shop_weight_kg as measured_weight_kg,
           COALESCE(NULLIF(TRIM(i.shop_image_url), ''), '') as image_url,
           COALESCE(i.shop_gallery_urls, '[]') as shop_gallery_urls,
           COALESCE(i.shop_badge, '') as badge,
@@ -585,24 +586,35 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           COALESCE(inv.physical_qty, 0) as physical_qty
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
-        WHERE i.id = ? AND ${visibleProduct}
-      `).get(id) as any;
-
+        WHERE ${visibleProduct}`;
+      const item = db.prepare(`${detailSql} AND i.id = ?`).get(id) as any;
       if (!item) {
         return res.status(404).json({ success: false, error: "Product not found" });
       }
 
-      const media = normalizeStorefrontMedia(item.image_url, item.shop_gallery_urls);
-
-      res.json({
-        success: true,
-        data: {
-          ...item,
+      const present = (row: typeof item) => {
+        const media = normalizeStorefrontMedia(row.image_url, row.shop_gallery_urls);
+        return {
+          ...row,
           image_url: media.primaryUrl,
           gallery_urls: media.gallery,
           shop_gallery_urls: JSON.stringify(media.gallery),
-        },
-      });
+        };
+      };
+
+      // Only an explicit group links SKUs. Legacy shop_specs is free text.
+      let group: unknown;
+      try {
+        group = JSON.parse(item.technical_specs)?.variant_group;
+      } catch {
+        group = null;
+      }
+      const variants = typeof group === "string" && group.trim()
+        ? db.prepare(`${detailSql} AND i.id <> ? AND
+            CASE WHEN json_valid(i.shop_specs) THEN json_extract(i.shop_specs, '$.variant_group') END = ?
+            ORDER BY i.item_code, i.id`).all(id, group).map(present)
+        : [];
+      res.json({ success: true, data: { ...present(item), variants } });
     } catch (err: any) {
       console.error("[Shop API] Error fetching product detail:", err);
       res.status(500).json({ success: false, error: "Failed to fetch product detail" });

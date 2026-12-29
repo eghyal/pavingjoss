@@ -1,3 +1,4 @@
+import { canCountWip, stockCategories, stockCategory } from "@/utils/stockOpname";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Search,
@@ -166,34 +167,9 @@ function getTodayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function isExcludedFinishedOrMachine(item: {
-  type?: string | null;
-  item_type?: string | null;
-  item_code?: string | null;
-  category?: string | null;
-  machine_category?: string | null;
-}): boolean {
-  const t = String(item.type || "").trim().toUpperCase();
-  const it = String(item.item_type || "").trim().toUpperCase();
-  const code = String(item.item_code || "").trim().toUpperCase();
-  const cat = String(item.category || "").trim().toUpperCase();
-  const isMachine =
-    t === "MACHINE" ||
-    it === "MACHINE" ||
-    Boolean(item.machine_category) ||
-    code.startsWith("MC - ") ||
-    code.startsWith("MC-") ||
-    cat.includes("MACHIN");
-  const isFg =
-    t === "FINISH_GOOD" ||
-    t === "FINISHED" ||
-    it === "FINISH_GOOD" ||
-    it === "FINISHED" ||
-    cat === "FINISH_GOOD" ||
-    cat === "FINISHED" ||
-    code.startsWith("FG - ") ||
-    code.startsWith("FG-");
-  return isMachine || isFg;
+function stockLabel(item: StoSessionItemRecord) {
+  const key = stockCategory(item);
+  return key === "MC" ? "Machine" : stockCategories[key];
 }
 
 export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
@@ -208,7 +184,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
 
   // Server data
   const [sessions, setSessions] = useState<StoSessionDocument[]>([]);
-  const [serverCatalog, setServerCatalog] = useState<StoCatalogItem[]>([]);
+  const [serverCatalog, setServerCatalog] = useState<StoCatalogItem[] | null>(null);
   const [activeWots, setActiveWots] = useState<ActiveWotOption[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -219,7 +195,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   const [opnameDate, setOpnameDate] = useState<string>(getTodayIsoDate());
   const [sessionNotes, setSessionNotes] = useState<string>("");
   const [formRows, setFormRows] = useState<StoFormRow[]>([]);
-  const [categoryLoaderValue, setCategoryLoaderValue] = useState<string>("RAW");
+  const [categoryLoaderValue, setCategoryLoaderValue] = useState<string>("RW");
   const [wotLoaderValue, setWotLoaderValue] = useState<string>("");
   const [isSubmittingForm, setIsSubmittingForm] = useState<boolean>(false);
 
@@ -260,13 +236,13 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   const canSubmitForm =
     isGodOrExec || userRole === "WAREHOUSE" || userRole === "LOGISTICS";
 
-  // Countable Raw Materials & Non-FG catalog (strictly excludes Finished Goods & Machines)
-  const rawMaterialCatalog: StoCatalogItem[] = useMemo(() => {
-    if (serverCatalog.length > 0) {
-      return serverCatalog.filter((c) => !isExcludedFinishedOrMachine(c));
+  // Warehouse stock includes finished goods. WOT materials exclude them.
+  const warehouseCatalog: StoCatalogItem[] = useMemo(() => {
+    if (serverCatalog !== null) {
+      return serverCatalog.filter((c) => stockCategory(c) !== "MC");
     }
     return inventory
-      .filter((item) => !isExcludedFinishedOrMachine(item))
+      .filter((item) => stockCategory(item) !== "MC")
       .map((item) => {
         const free = Number(item.free_stock ?? 0);
         const alloc = Number(item.allocated_stock ?? item.reserved_qty ?? 0);
@@ -276,6 +252,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
           item_code: item.item_code,
           item_name: item.name,
           item_type: item.type || "RAW",
+          master_type: item.item_type,
           category: item.category || item.type || "RAW",
           uom: item.uom || "PCS",
           unit_price: Number(item.unit_price ?? 0),
@@ -286,9 +263,10 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       });
   }, [serverCatalog, inventory]);
 
-  const rawCatalogMap = useMemo(
-    () => new Map(rawMaterialCatalog.map((c) => [c.item_id, c])),
-    [rawMaterialCatalog]
+  const wipCatalog = useMemo(() => warehouseCatalog.filter(canCountWip), [warehouseCatalog]);
+  const warehouseMap = useMemo(
+    () => new Map(warehouseCatalog.map((c) => [c.item_id, c])),
+    [warehouseCatalog]
   );
 
   const activeWotMap = useMemo(
@@ -332,11 +310,12 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     fetchStoData();
   }, [fetchStoData]);
 
-  // Add a single Raw Material row
-  const handleAddRawMaterialRow = useCallback(() => {
-    const firstItem = rawMaterialCatalog[0];
+  // Add a single stock row
+  const handleAddStockRow = useCallback(() => {
+    const existing = new Set(formRows.filter(r => r.line_type === "RAW_MATERIAL").map(r => r.item_id));
+    const firstItem = warehouseCatalog.find(item => !existing.has(item.item_id));
     if (!firstItem) {
-      showToast("No non-FG Raw Materials available in the catalog.", "error");
+      showToast("No additional warehouse items available.", "error");
       return;
     }
     setFormRows((prev) => [
@@ -359,13 +338,13 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         notes: "",
       },
     ]);
-  }, [rawMaterialCatalog, showToast]);
+  }, [warehouseCatalog, formRows, showToast]);
 
   // Add a single WOT-linked WIP row
   const handleAddWipWotRow = useCallback(() => {
     const defaultWot = activeWots[0];
     const defaultWotMat = defaultWot?.materials?.[0];
-    const fallbackItem = rawMaterialCatalog[0];
+    const fallbackItem = wipCatalog[0];
 
     const chosenItem = defaultWotMat || fallbackItem;
     if (!chosenItem) {
@@ -398,34 +377,16 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         notes: "",
       },
     ]);
-  }, [activeWots, rawMaterialCatalog, showToast]);
+  }, [activeWots, wipCatalog, showToast]);
 
-  // Auto-load Raw Materials by Category
+  // Auto-load stock by Category
   const handleLoadCategoryItems = () => {
-    const targetCat = categoryLoaderValue.toUpperCase();
-    const matching = rawMaterialCatalog.filter((c) => {
-      const code = (c.item_code || "").toUpperCase();
-      const cat = (c.category || c.item_type || "").toUpperCase();
-      if (targetCat === "ALL_NON_FG") return true;
-      if (targetCat === "RAW") {
-        return (
-          cat === "RAW" ||
-          code.startsWith("RW") ||
-          code.startsWith("RM") ||
-          (!code.startsWith("CS") && !code.startsWith("SP") && !code.startsWith("TL"))
-        );
-      }
-      if (targetCat === "CONSUMABLE") {
-        return cat === "CONSUMABLE" || code.startsWith("CS");
-      }
-      if (targetCat === "SPAREPART") {
-        return cat === "SPAREPART" || code.startsWith("SP");
-      }
-      if (targetCat === "TOOL") {
-        return cat === "TOOL" || code.startsWith("TL");
-      }
-      return cat === targetCat;
-    });
+    const matching = warehouseCatalog.filter((item) =>
+      categoryLoaderValue === "ALL" ||
+      (categoryLoaderValue === "ALL_NON_FG"
+        ? stockCategory(item) !== "FG"
+        : stockCategory(item) === categoryLoaderValue)
+    );
 
     if (matching.length === 0) {
       showToast("No items found in the selected category.", "info");
@@ -527,7 +488,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       prev.map((row) => {
         if (row.row_key !== rowKey) return row;
         if (nextType === "RAW_MATERIAL") {
-          const cat = rawCatalogMap.get(row.item_id) || rawMaterialCatalog[0];
+          const cat = warehouseMap.get(row.item_id) || warehouseCatalog[0];
           const bookQty = Number(cat?.erp_physical_qty ?? 0);
           return {
             ...row,
@@ -549,7 +510,8 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
           const wotMat =
             defaultWot?.materials?.find((m) => m.item_id === row.item_id) ||
             defaultWot?.materials?.[0];
-          const cat = wotMat || rawCatalogMap.get(row.item_id) || rawMaterialCatalog[0];
+          const cat = wotMat || wipCatalog.find((c) => c.item_id === row.item_id) || wipCatalog[0];
+          if (!cat) return row;
           const expectedWip =
             wotMat !== undefined ? Number(wotMat.expected_wip_qty || 0) : 0;
           return {
@@ -580,7 +542,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         const wotMat =
           matchedWot?.materials?.find((m) => m.item_id === row.item_id) ||
           matchedWot?.materials?.[0];
-        const nextItem = wotMat || rawCatalogMap.get(row.item_id);
+        const nextItem = wotMat || warehouseMap.get(row.item_id);
         const expectedQty =
           wotMat !== undefined ? Number(wotMat.expected_wip_qty || 0) : 0;
         return {
@@ -605,7 +567,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     setFormRows((prev) =>
       prev.map((row) => {
         if (row.row_key !== rowKey) return row;
-        const cat = rawCatalogMap.get(nextItemId);
+        const cat = warehouseMap.get(nextItemId);
         if (!cat) return row;
 
         if (row.line_type === "WIP_WOT") {
@@ -725,13 +687,21 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     e.preventDefault();
     if (formRows.length === 0) {
       showToast(
-        "Add at least one Raw Material or WOT WIP item before submitting.",
+        "Add at least one warehouse stock item or WOT WIP item before submitting.",
         "error"
       );
       return;
     }
 
+    const counted = new Set<string>();
     for (const row of formRows) {
+      if (row.line_type === "RAW_MATERIAL") {
+        if (counted.has(row.item_id)) {
+          showToast(`Duplicate stock item: ${row.item_code}.`, "error");
+          return;
+        }
+        counted.add(row.item_id);
+      }
       if (row.line_type === "WIP_WOT" && !row.wot_id && !row.wot_number.trim()) {
         showToast(
           `Please select or enter a WOT number for WIP material ${row.item_code}.`,
@@ -987,7 +957,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
 
         <div className="flex items-center gap-2 text-xs text-stone-500">
           <span className="hidden md:inline">
-            Scope: Raw Materials &amp; WIP on WOT (Finished Goods excluded)
+            Scope: Warehouse stock (RW, CS, FG, SP, TL) &amp; WIP on WOT
           </span>
           <Button
             size="icon-sm"
@@ -1070,10 +1040,10 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                   type="button"
                   size="xs"
                   variant="secondary"
-                  onClick={handleAddRawMaterialRow}
+                  onClick={handleAddStockRow}
                   leftIcon={<Plus className="w-3.5 h-3.5" />}
                 >
-                  Add Raw Material
+                  Add Stock Item
                 </Button>
                 <Button
                   type="button"
@@ -1090,14 +1060,15 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                 {/* Batch Load by Warehouse Category */}
                 <div className="flex items-center gap-1.5 bg-stone-50 border border-stone-200/80 rounded-lg p-1">
                   <select
+                    aria-label="Stock category"
                     value={categoryLoaderValue}
                     onChange={(e) => setCategoryLoaderValue(e.target.value)}
                     className="h-7 px-2 text-xs font-medium bg-white border border-stone-200 rounded-md text-stone-800 outline-none"
                   >
-                    <option value="RAW">Category: Raw Materials</option>
-                    <option value="CONSUMABLE">Category: Consumables</option>
-                    <option value="SPAREPART">Category: Spareparts</option>
-                    <option value="TOOL">Category: Tools</option>
+                    {Object.entries(stockCategories).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                    <option value="ALL">All Warehouse Stock</option>
                     <option value="ALL_NON_FG">All Non-FG Materials</option>
                   </select>
                   <Button
@@ -1148,7 +1119,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                 <TableRow hoverable={false}>
                   <TableHead className="w-36">Count Type</TableHead>
                   <TableHead className="w-52">WOT / Location</TableHead>
-                  <TableHead>Material SKU &amp; Name (Non-FG)</TableHead>
+                  <TableHead>Item SKU &amp; Name</TableHead>
                   <TableHead className="text-right w-32">Expected / Book</TableHead>
                   <TableHead className="text-right w-36">Physical Count</TableHead>
                   <TableHead className="text-right w-28">Variance</TableHead>
@@ -1161,7 +1132,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                 {formRows.length === 0 ? (
                   <TableEmpty
                     colSpan={9}
-                    message="No items added yet. Click 'Add Raw Material', 'Add WIP on WOT', or use the quick loaders above."
+                    message="No items added yet. Click 'Add Stock Item', 'Add WIP on WOT', or use the quick loaders above."
                   />
                 ) : (
                   formRows.map((row) => {
@@ -1194,8 +1165,8 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                                 : "bg-stone-50 border-stone-200 text-stone-800"
                             )}
                           >
-                            <option value="RAW_MATERIAL">Raw Material</option>
-                            <option value="WIP_WOT">WIP on WOT</option>
+                            <option value="RAW_MATERIAL">Warehouse Stock</option>
+                            <option value="WIP_WOT" disabled={!wipCatalog.length}>WIP on WOT</option>
                           </select>
                         </TableCell>
 
@@ -1248,7 +1219,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                             onChange={(e) => handleRowItemChange(row.row_key, e.target.value)}
                             className="w-full h-8 px-2 text-xs font-medium rounded-lg border border-stone-200 bg-white text-stone-900 outline-none focus:border-stone-900"
                           >
-                            {rawMaterialCatalog.map((item) => {
+                            {(row.line_type === "WIP_WOT" ? wipCatalog : warehouseCatalog).map((item) => {
                               const isWotBomItem =
                                 selectedWot?.materials?.some((m) => m.item_id === item.item_id) ||
                                 false;
@@ -1380,7 +1351,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                     {formSummary.totalRows}
                   </span>{" "}
                   <span className="text-stone-400">
-                    ({formSummary.rawCount} Raw · {formSummary.wipCount} WOT WIP)
+                    ({formSummary.rawCount} Stock · {formSummary.wipCount} WOT WIP)
                   </span>
                 </div>
                 <div>
@@ -1567,7 +1538,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                             <strong className="font-mono text-stone-800">
                               {doc.total_sku_counted}
                             </strong>{" "}
-                            ({rawCount} Raw · {wipCount} WOT WIP)
+                            ({rawCount} Stock · {wipCount} WOT WIP)
                           </span>
                           <span>
                             Net Variance:{" "}
@@ -1751,7 +1722,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                                             : "bg-stone-100 text-stone-700"
                                         )}
                                       >
-                                        {isWip ? "WIP on WOT" : "Raw Material"}
+                                        {isWip ? "WIP on WOT" : stockLabel(item)}
                                       </span>
                                     </TableCell>
                                     <TableCell className="font-mono text-xs font-semibold text-stone-800">
@@ -1851,8 +1822,8 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
           }
           approvalDescription={
             authModalState.stage === "SPV"
-              ? "Enter your 6-digit Daily Auth Key to verify physical Raw Material and WOT WIP counts and forward this document to Finance."
-              : "Enter your 6-digit Daily Auth Key to authorize stock adjustments and post variance journals to COA 1104 (Raw Material) and COA 1105 (WIP)."
+              ? "Enter your 6-digit Daily Auth Key to verify physical warehouse stock and WOT WIP counts and forward this document to Finance."
+              : "Enter your 6-digit Daily Auth Key to authorize stock adjustments and post variance journals to COA 1103 (FG), 1104 (other stock) and 1105 (WIP)."
           }
           submitLabel={
             authModalState.stage === "SPV"
