@@ -39,6 +39,7 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
   const bundle = selectedProduct?.category === "Paket Bundling Proyek" ? selectedProduct : null;
   const { showToast } = useToast();
   const [contactImgError, setContactImgError] = useState(false);
+  const attempt = React.useRef<{body:string;key:string} | null>(null);
   const [rfqSubmitting, setRfqSubmitting] = useState(false);
   const [rfqResult, setRfqResult] = useState<{
     quotation_number: string;
@@ -193,11 +194,13 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                 );
                 return;
               }
+              if (!Number.isSafeInteger(Number(rfqForm.qty)) || Number(rfqForm.qty) < 1) {
+                showToast("Gunakan jumlah bulat positif.", "error");
+                return;
+              }
               setRfqSubmitting(true);
               try {
-                const res = await apiFetch("/api/public/rfq", {
-                  method: "POST",
-                  body: JSON.stringify({
+                const body = JSON.stringify({
                     customer_name: cName,
                     company: rfqForm.company.trim() || customer?.company || cName,
                     phone: cPhone,
@@ -213,9 +216,14 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                     qty: Number(rfqForm.qty),
                     notes: rfqForm.notes,
                     source_module: "SHOP_STOREFRONT",
-                  }),
+                  });
+                if(attempt.current?.body !== body) attempt.current = {body,key:crypto.randomUUID()};
+                const key = attempt.current.key;
+                const res = await apiFetch("/api/public/rfq", {
+                  method:"POST", body, idempotencyKey:key, headers:{"Idempotency-Key":key},
                 });
                 if (res.ok && res.data) {
+                  attempt.current = null;
                   setRfqResult(res.data.data || res.data);
                   showToast(
                     "Permintaan Penawaran (RFQ) tercatat di Sales ERP!",
@@ -245,7 +253,8 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                   {bundle.unit_price > 0 && <p className="font-bold text-[#b02524]">{formatIDR(bundle.unit_price)} / paket</p>}
                 </div>
               )}
-              {!selectedProduct && <Input label="Nama material" required placeholder="Contoh: Paving hexagon"
+              {!selectedProduct && <p className="text-sm text-stone-600">Untuk produk custom, permintaan khusus, atau material di luar katalog.</p>}
+              {!selectedProduct && <Input label="Nama material" required placeholder="Contoh: Paving dengan logo proyek"
                 value={rfqForm.item_name} onChange={e=>setRfqForm({...rfqForm,item_name:e.target.value})}/>}
               <div className="grid grid-cols-2 gap-3">
                 <Input type="number" label={bundle ? "Jumlah paket" : "Jumlah"} min={1} step={1} required placeholder={bundle ? "1" : "Contoh: 200"}

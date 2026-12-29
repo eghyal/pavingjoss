@@ -1,3 +1,5 @@
+import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../services/production/commandReceiptService.ts";
+import {shopOperationPattern} from "./shop/shopPayment.ts";
 import { Router } from "express";
 import multer from "multer";
 import path from "path";
@@ -71,6 +73,7 @@ async function persistMediaAsset(params: {
   mimeType: string;
   prefix?: string;
   proofOwner?: string;
+  proofKey?: string;
 }) {
   ensureMediaAssetsTable();
 
@@ -81,7 +84,9 @@ async function persistMediaAsset(params: {
   const dataBase64 = params.buffer.toString("base64");
   const createdAt = new Date().toISOString();
 
-  db.transaction(() => {
+  const existing = db.transaction(() => {
+    const receipt = lookupCommandReceipt<{proof_id:string}>(db,params.proofKey,"SHOP_PROOF",{dataBase64});
+    if(receipt) return receipt.body.proof_id;
     db.prepare(`
       INSERT INTO media_assets (id, filename, mime_type, size_bytes, data_base64, prefix, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -89,8 +94,11 @@ async function persistMediaAsset(params: {
     if (params.proofOwner) {
       db.prepare("INSERT INTO shop_payment_proof_owners (asset_id, owner) VALUES (?, ?)")
         .run(id, params.proofOwner);
+      storeCommandReceipt(db,params.proofKey,"SHOP_PROOF",{dataBase64},200,{proof_id:id});
     }
-  })();
+    return null;
+  }).immediate();
+  if(existing) return {id:existing,url:`/api/media/${existing}`,filename:cleanFilename,size:params.buffer.length,mimetype:cleanMime};
 
   // Trigger fast outbox flush & direct Cloud SSOT write-through
   scheduleImmediateWriteThrough();
@@ -376,9 +384,13 @@ uploadRouter.post("/api/shop/payment-proofs", paymentProofLimiter, async (req, r
     const filename = `proof_${crypto.randomBytes(8).toString("hex")}.${mimeType.split("/")[1]}`;
     const proofOwner = shopProofOwner(req, res);
     if (!proofOwner) return res.status(401).end();
-    const saved = await persistMediaAsset({ buffer, filename, mimeType, prefix: "proof", proofOwner });
-    return res.json({ success: true, id: saved.id, url: saved.url });
+    const operation = req.get("Idempotency-Key");
+    if(operation && (!proofOwner.startsWith("customer:") || !shopOperationPattern.test(operation))) return res.status(400).json({error:"ID unggahan tidak valid."});
+    const proofKey = operation ? `SHOP_PROOF:${proofOwner}:${operation.toLowerCase()}` : undefined;
+    const saved = await persistMediaAsset({ buffer, filename, mimeType, prefix: "proof", proofOwner,proofKey });
+    return res.json({ success: true, id: saved.id, proof_id:saved.id, url: saved.url });
   } catch (err) {
+    if(err instanceof IdempotencyConflictError) return res.status(409).json({error:"Bukti pembayaran berubah."});
     console.error("[Payment proof] Upload error:", err);
     return res.status(500).json({ success: false, error: "Bukti belum dapat disimpan. Coba lagi." });
   }

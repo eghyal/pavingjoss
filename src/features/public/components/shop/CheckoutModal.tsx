@@ -1,3 +1,4 @@
+import {catalogPrice,purchaseIssue} from "@/utils/shopPurchase";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
@@ -106,7 +107,7 @@ export function CheckoutModal({
   }, [customerId, isOpen]);
 
   const shippingCost =
-    formData.delivery_method === "PICKUP" ? 0 : deliveryDistance * SHIPPING_RATE_PER_KM;
+    formData.delivery_method === "PICKUP" ? 0 : Math.round(deliveryDistance * SHIPPING_RATE_PER_KM);
   const grandTotal = subtotal + shippingCost;
   const dpAmount = grandTotal * 0.5;
 
@@ -221,6 +222,11 @@ export function CheckoutModal({
       return;
     }
 
+    const issue = items.map(item=>purchaseIssue(item.product,item.qty)).find(Boolean);
+    if(!items.length || issue) {
+      setErrorMsg(issue || "Keranjang masih kosong.");
+      return;
+    }
     const postalDetails = getDetailsByPostalCode(postalCode);
     if (formData.delivery_method === "DELIVERY" && !postalDetails.isValid) {
       setErrorMsg("Mohon masukkan 5 digit Kode POS Indonesia yang valid untuk pengiriman.");
@@ -251,6 +257,7 @@ export function CheckoutModal({
         payment_proof_url: formData.payment_method === "COD" ? null : paymentProofUrl,
         items: items.map((i) => ({
           item_id: i.product.id,
+          expected_unit_price: catalogPrice(i.product),
           qty: i.qty,
         })),
       };
@@ -428,7 +435,7 @@ export function CheckoutModal({
                     />
                   </div>
                   <p className="text-[11px] text-stone-500 leading-relaxed">
-                    Diantar langsung ke lokasi proyek / rumah Anda. Bebas biaya kirim belanja min. Rp 10 Juta.
+                    Diantar langsung ke lokasi proyek / rumah Anda.
                   </p>
                 </label>
 

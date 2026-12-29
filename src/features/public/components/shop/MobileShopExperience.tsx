@@ -35,7 +35,7 @@ export function QuickMenu({
   }
   const actions = [
     [LayoutGrid, "Pilih produk", "Bandingkan harga dan cek stok di katalog.", catalog],
-    [FileText, "Kirim Inquiry", "Kirim kebutuhan dan jumlah material Anda.", inquiry],
+    [FileText, "Kirim Inquiry", "Produk custom dan kebutuhan di luar katalog.", inquiry],
     [
       Hand,
       "Belanja dengan geser",

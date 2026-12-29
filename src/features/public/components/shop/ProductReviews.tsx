@@ -1,3 +1,4 @@
+import {ShopEmpty} from "./ShopEmpty";
 import { useEffect, useState } from "react";
 import { Star } from "lucide-react";
 type Review = { rating: number; comment: string };
@@ -32,6 +33,8 @@ export function ProductReviews({
         if (!r.ok) throw Error();
         const result: ResponseData = await r.json();
         if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.data) || !result.summary ||
+            (result.summary.rating != null && !Number.isFinite(result.summary.rating))) throw Error();
         setReviews(result);
         if (result.mine && !offset) setDraft((prev) => (prev.comment ? prev : result.mine!));
       })
@@ -72,8 +75,9 @@ export function ProductReviews({
               " (" +
               reviews.summary.review_count +
               ")"
-            : " · Belum ada ulasan")}
+            : null)}
       </h3>
+      {reviews && !reviews.summary.review_count && <ShopEmpty title="Belum ada ulasan" detail="Bagikan pengalaman pertama Anda."/>}
       {reviews?.data.map((row, i) => (
         <div key={i} className="rounded-xl bg-stone-50 p-3 wrap-anywhere">
           <strong className="text-amber-700">★ {row.rating}</strong> {row.comment}

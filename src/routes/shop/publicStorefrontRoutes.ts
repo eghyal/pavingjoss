@@ -1,3 +1,4 @@
+import { shopOperationPattern, paymentInstructions } from "./shopPayment.ts";
 import { Router, type Request } from "express";
 import db, { getDbResetEpoch } from "../../db/database.ts";
 import crypto from "crypto";
@@ -19,7 +20,7 @@ import { calculateDistanceByPostalCode, SHIPPING_RATE_PER_KM } from "../../utils
 const shopPromotionSql = `CASE WHEN COALESCE(i.shop_availability_type, 'AUTO') != 'MAKE_TO_ORDER'
   AND i.shop_promo_price > 0 AND i.shop_promo_price < i.unit_price THEN i.shop_promo_price ELSE 0 END`;
 
-const checkoutOperationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 type CheckoutReceipt = { response: { data: { order_id: string } }; guestAccess?: string | null };
 
 function checkoutOwner(req: Request) {
@@ -622,7 +623,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
   shopRouter.get("/api/shop/checkout/receipt", (req, res) => {
     res.set("Cache-Control", "private, no-store");
     const operation = req.get("Idempotency-Key");
-    if (!operation || !checkoutOperationPattern.test(operation)) {
+    if (!operation || !shopOperationPattern.test(operation)) {
       return res.status(400).json({ error: "ID checkout tidak valid." });
     }
     const owner = checkoutOwner(req);
@@ -640,9 +641,58 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
     return res.json(result.response);
   });
 
-  shopRouter.post("/api/shop/checkout", (req, res) => {
+  shopRouter.get("/api/shop/operations/:id", (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const owner = checkoutOwner(req);
+    if (!owner.customerId) return res.sendStatus(401);
+    const id = req.params.id.toLowerCase();
+    if (!shopOperationPattern.test(id)) return res.sendStatus(400);
+    const checkout = checkoutReceiptAt(checkoutReceiptKey(owner, id));
+    const quote = db.prepare("SELECT response_json FROM domain_command_receipts WHERE command_key=? AND command_type='SHOP_RFQ'")
+      .get(`SHOP_RFQ:${owner.customerId}:${id}`) as {response_json:string}|undefined;
+    const payment = db.prepare("SELECT response_json FROM domain_command_receipts WHERE command_key IN (?,?) AND command_type IN ('SHOP_PROOF','SHOP_PAYMENT')")
+      .get(`SHOP_PROOF:customer:${owner.customerId}:${id}`,`SHOP_PAYMENT:customer:${owner.customerId}:${id}`) as {response_json:string}|undefined;
+    const result = checkout?.response.data ?? (quote && JSON.parse(quote.response_json).data) ?? (payment && JSON.parse(payment.response_json));
+    return res.json(result ? {status:"succeeded",result} : {status:"not_found",retry_allowed:true});
+  });
+
+  // A preview and its commit run the same pricing and availability checks.
+  shopRouter.post(["/api/shop/checkout", "/api/shop/checkout/preview"], (req, res) => {
     try {
       res.set("Cache-Control", "private, no-store");
+      const previewing = req.path.toLowerCase().replace(/\/+$/, "").endsWith("/preview");
+      const owner = checkoutOwner(req);
+      const profile = owner.session?.shopCustomer;
+      const previewId = req.body?.preview_id;
+      const suppliedKey = req.get("Idempotency-Key");
+      const previewKey = (id:string) => `SHOP_PREVIEW:${owner.customerId}:${id}`;
+      let payload = req.body ?? {};
+      let expectedPrices: number[] | undefined;
+      if (previewing || previewId != null) {
+        if (!profile || !owner.customerId) return res.status(401).json({error:"Masuk kembali untuk checkout."});
+        if (previewing) {
+          if (previewId != null || req.body?.payment_method !== "TRANSFER" ||
+              !["PICKUP","DELIVERY"].includes(req.body?.delivery_method)) return res.status(400).json({error:"Metode tidak valid."});
+          payload = {
+            customer_name: profile.customer_name, customer_email: profile.email,
+            customer_phone: profile.phone || req.body.customer_phone,
+            items: req.body.items, payment_method:"TRANSFER_MANUAL",
+            delivery_method:req.body.delivery_method, delivery_address:req.body.address,
+            delivery_city:req.body.city_id, postal_code:req.body.postal_code, customer_notes:req.body.notes,
+          };
+        } else {
+          if (!suppliedKey || !shopOperationPattern.test(suppliedKey) || !shopOperationPattern.test(previewId))
+            return res.status(400).json({error:"Identitas checkout tidak valid."});
+          const replay = lookupCommandReceipt<CheckoutReceipt>(db,checkoutReceiptKey(owner,suppliedKey),"SHOP_CHECKOUT",req.body);
+          if(replay) return res.json(replay.body.response);
+          const record = db.prepare("SELECT response_json FROM domain_command_receipts WHERE command_key=? AND command_type='SHOP_PREVIEW'")
+            .get(previewKey(previewId)) as {response_json:string}|undefined;
+          const saved = record && JSON.parse(record.response_json);
+          if (!saved || saved.expires <= Date.now()) return res.status(409).json({error:"Tinjau ulang pesanan."});
+          payload = saved.payload;
+          expectedPrices = saved.prices;
+        }
+      }
       const {
         customer_name,
         customer_phone,
@@ -657,8 +707,11 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         is_dp = 0,
         dp_amount = 0,
         payment_proof_url = null,
-      } = req.body ?? {};
+      } = payload;
 
+      if (!["PICKUP","DELIVERY"].includes(delivery_method) || !["TRANSFER_MANUAL","COD","QRIS"].includes(payment_method)) {
+        return res.status(400).json({error:"Metode pembayaran atau penerimaan tidak valid."});
+      }
       if (typeof customer_name !== "string" || !customer_name.trim() ||
           typeof customer_phone !== "string" || !customer_phone.trim() ||
           !Array.isArray(items) || items.length === 0) {
@@ -676,11 +729,9 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         });
       }
 
-      const suppliedKey = req.get("Idempotency-Key");
-      if (suppliedKey && !checkoutOperationPattern.test(suppliedKey)) {
+      if (suppliedKey && !shopOperationPattern.test(suppliedKey)) {
         return res.status(400).json({ success: false, error: "Invalid order operation ID." });
       }
-      const owner = checkoutOwner(req);
       const authSession = owner.session;
       const activeShopCustomerId = owner.customerId;
       if (owner.expired) {
@@ -694,12 +745,13 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         setGuestShopAccess(req, res, crypto.randomBytes(32).toString("base64url"));
         return res.status(428).json({ success: false, error: "Sesi tamu disiapkan. Konfirmasi ulang pesanan." });
       }
-      const receiptKey = suppliedKey ? checkoutReceiptKey(owner, suppliedKey) : null;
+      const receiptKey = suppliedKey && !previewing ? checkoutReceiptKey(owner, suppliedKey) : null;
 
       const orderId = `SO-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const orderNumber = generateOrderNumber();
 
       const aggregatedLines = new Map<string, number>();
+      const displayedPrices = new Map<string,number>();
       for (const line of items) {
         const itemId = String(line?.item_id || "").trim();
         const qty = Number(line?.qty);
@@ -710,6 +762,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
             error: "All item quantities must be positive whole numbers.",
           });
         }
+        if(line.expected_unit_price != null) displayedPrices.set(itemId,line.expected_unit_price);
         aggregatedLines.set(itemId, combinedQty);
       }
 
@@ -765,6 +818,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           }
         }
 
+        if (previewId && !db.prepare("DELETE FROM domain_command_receipts WHERE command_key=? AND command_type='SHOP_PREVIEW'").run(previewKey(previewId)).changes)
+          throw new IdempotencyConflictError("Checkout already used");
         const itemLookupStmt = db.prepare(`
           SELECT id, item_code, name, uom, unit_price, shop_promo_price, shop_weight_kg,
                  shop_availability_type, shop_moq
@@ -786,9 +841,6 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           WHERE item_id = ? AND COALESCE(available_qty, 0) >= ?
         `);
 
-        let hasMtoItem = false;
-        let hasMtsItem = false;
-
         for (const [itemId, qty] of aggregatedLines.entries()) {
           const itemRow = itemLookupStmt.get(itemId) as any;
           if (!itemRow) {
@@ -798,53 +850,11 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
             throw new Error(`CHECKOUT_VALIDATION:Jumlah minimum produk [${itemRow.name}] belum terpenuhi.`);
           }
 
-          const isMakeToOrder =
-            itemRow.shop_availability_type === "MAKE_TO_ORDER" ||
-            Number(itemRow.unit_price) <= 0;
-
-          let itemFulfillmentType: "READY_STOCK" | "MAKE_TO_ORDER" = isMakeToOrder
-            ? "MAKE_TO_ORDER"
-            : "READY_STOCK";
-          let mtoQty = isMakeToOrder ? qty : 0;
-
-          if (!isMakeToOrder) {
-            const reserveResult = atomicReserveStmt.run(
-              qty,
-              qty,
-              qty,
-              qty,
-              itemRow.id,
-              qty
-            );
-            if (reserveResult.changes === 0) {
-              const invRow = invLookupStmt.get(itemRow.id) as any;
-              const availableStock = invRow ? Number(invRow.avail) || 0 : 0;
-              if (req.body.allow_mto_fallback === true) {
-                if (availableStock > 0) {
-                  atomicReserveStmt.run(
-                    availableStock,
-                    availableStock,
-                    availableStock,
-                    availableStock,
-                    itemRow.id,
-                    availableStock
-                  );
-                  hasMtsItem = true;
-                }
-                mtoQty = Math.max(0, qty - availableStock);
-                itemFulfillmentType = "MAKE_TO_ORDER";
-                hasMtoItem = true;
-              } else {
-                throw new Error(
-                  `CHECKOUT_VALIDATION:Stok tidak mencukupi untuk [${itemRow.name}]. Tersedia: ${availableStock}, Diminta: ${qty}.`
-                );
-              }
-            } else {
-              hasMtsItem = true;
-            }
-          } else {
-            hasMtoItem = true;
-          }
+          if (itemRow.shop_availability_type === "MAKE_TO_ORDER" || !itemRow.uom?.trim() || !(itemRow.unit_price > 0))
+            throw new Error("CHECKOUT_VALIDATION:Produk khusus hanya tersedia melalui Kirim Inquiry.");
+          const available = Number((invLookupStmt.get(itemRow.id) as {avail:number}|undefined)?.avail ?? 0);
+          if (available < qty || (!previewing && atomicReserveStmt.run(qty,qty,qty,qty,itemRow.id,qty).changes !== 1))
+            throw new Error(`CHECKOUT_VALIDATION:Stok tidak mencukupi untuk [${itemRow.name}]. Tersedia: ${available}, Diminta: ${qty}.`);
 
           const effectivePrice =
             Number(itemRow.shop_promo_price) > 0 && Number(itemRow.shop_promo_price) < Number(itemRow.unit_price)
@@ -852,6 +862,8 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           if (!(Number(effectivePrice) > 0)) {
             throw new Error(`CHECKOUT_VALIDATION:[${itemRow.name}] dijual lewat penawaran. Ajukan RFQ untuk mendapatkan harga.`);
           }
+          if((expectedPrices && expectedPrices[resolvedItems.length] !== effectivePrice) || (displayedPrices.has(itemId) && displayedPrices.get(itemId)!==effectivePrice))
+            throw new Error("CHECKOUT_VALIDATION:Harga berubah. Tinjau ulang pesanan.");
           const lineTotal = effectivePrice * qty;
           const weight = (itemRow.shop_weight_kg || 2.5) * qty;
 
@@ -869,13 +881,20 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
             unit_price: effectivePrice,
             total_price: lineTotal,
             weight_kg: weight,
-            fulfillment_type: itemFulfillmentType,
-            mto_qty: mtoQty,
-            estimated_lead_days: itemFulfillmentType === "MAKE_TO_ORDER" ? 5 : 1,
+            fulfillment_type: "READY_STOCK",
+            mto_qty: 0,
+            estimated_lead_days: 1,
           });
         }
 
         grandTotal = subtotal + shippingCost;
+        if (
+          (is_dp !== 0 && is_dp !== 1) ||
+          (is_dp === 1 && payment_method === "COD") ||
+          dp_amount !== (is_dp === 1 ? grandTotal * 0.5 : 0)
+        ) {
+          throw new Error("CHECKOUT_VALIDATION:Nominal uang muka tidak sesuai dengan pesanan.");
+        }
 
         const dppAmount = Math.round(subtotal / 1.11);
         const taxBreakdown = calculateFinancialBreakdown({
@@ -886,10 +905,21 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         const dppNilaiLain = taxBreakdown.dppNilaiLain;
         const ppnAmount = Math.max(0, subtotal - dppAmount);
 
-        const fulfillmentMode: "MTS" | "MTO" | "HYBRID" =
-          hasMtoItem && hasMtsItem ? "HYBRID" : hasMtoItem ? "MTO" : "MTS";
-        const productionStatus = hasMtoItem ? "PENDING_SPK" : "NOT_REQUIRED";
-
+        const fulfillmentMode = "MTS";
+        const productionStatus = "NOT_REQUIRED";
+        if (previewing) {
+          const id = crypto.randomUUID();
+          const expires = Date.now() + 10 * 60_000;
+          db.prepare("DELETE FROM domain_command_receipts WHERE command_type='SHOP_PREVIEW' AND json_extract(response_json,'$.expires') <= ?").run(Date.now());
+          storeCommandReceipt(db,previewKey(id),"SHOP_PREVIEW",req.body,200,{
+            payload, expires, prices:resolvedItems.map(line=>line.unit_price)
+          });
+          return {guestAccess:null,response:{success:true,data:{
+            preview_id:id, expires_at:new Date(expires).toISOString(), subtotal, shipping_fee:shippingCost,
+            total_amount:grandTotal, tax_label:"Termasuk PPN", payment_method:"TRANSFER",
+            items:resolvedItems.map(({item_id,item_name,uom,qty,unit_price})=>({item_id,item_name,uom,qty,unit_price})),
+          }}};
+        }
         let resolvedCustomerId: string | null = null;
         const cleanEmail = customer_email ? customer_email.trim().toLowerCase() : "";
         const cleanPhone = customer_phone ? customer_phone.trim() : "";
@@ -1105,20 +1135,6 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         } catch (convErr) {
           console.warn("[Shop API] Potential customer conversion sync note:", convErr);
         }
-        const paymentInstructions = {
-          bank_transfer: {
-            bank_name: "BCA (Bank Central Asia)",
-            account_number: "8920-1111-3993",
-            account_holder: "CV. Batu Emas Group (Paving Joss)",
-          },
-          qris: {
-            merchant_name: "PAVING JOSS - CV BATU EMAS",
-            nmid: "ID1020039201928",
-          },
-          pickup_location: "Pabrik Utama Paving Joss: Dusun Petahunan, Gambiran, Kab. Banyuwangi, Jawa Timur 68486",
-          whatsapp_support: "+6281111113993",
-        };
-
         const response = {
           success: true,
           data: {

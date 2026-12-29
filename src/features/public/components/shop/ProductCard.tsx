@@ -1,3 +1,4 @@
+import {inquiryOnly,purchaseIssue,catalogPrice} from "@/utils/shopPurchase";
 import { useRef, useState } from "react";
 import { Heart, Plus, Package } from "lucide-react";
 import type { ShopProduct } from "@/types/shop";
@@ -24,11 +25,10 @@ export function ProductCard({
 }: Props) {
   const start = useRef<[number, number] | null>(null);
   const [broken, setBroken] = useState("");
-  const price = p.promo_price > 0 && p.promo_price < p.unit_price ? p.promo_price : p.unit_price;
-  const quote =
-    p.availability_type === "MAKE_TO_ORDER" || (p.availability_type === "AUTO" && price <= 0);
+  const price = catalogPrice(p);
+  const quote = inquiryOnly(p);
   const qty = Math.max(1, p.moq || 1);
-  const available = quote || p.available_qty >= qty;
+  const available = quote || !purchaseIssue(p,qty);
   const feed = mode === "feed",
     list = mode === "list";
   const add = () => {
@@ -105,7 +105,7 @@ export function ProductCard({
             </del>
           )}
           <span className="block text-red-700 font-semibold text-xs md:text-sm mt-1 break-words">
-            {quote ? "Minta penawaran" : formatIDR(price) + " / " + p.uom}
+            {quote ? "Kirim Inquiry" : formatIDR(price) + " / " + p.uom}
           </span>
           {mode !== "grid" && (
             <span className="text-xs text-stone-600">
@@ -138,7 +138,7 @@ export function ProductCard({
         <button
           aria-label={
             (quote
-              ? "Minta penawaran "
+              ? "Kirim Inquiry "
               : available
                 ? "Tambah ke keranjang "
                 : "Stok tidak tersedia ") + p.name

@@ -8,7 +8,10 @@ const idempotencyResponseCache = new Map<
 const EXPLICIT_CACHE_TTL_MS = 60_000; // 60s for explicit offline-sync / outbox keys
 const AUTO_DEBOUNCE_TTL_MS = 2_500; // 2.5s anti-double-click window for auto-hashed payload keys
 const durableReceiptRoutes = new Set([
+  "/api/shop/payment-proofs",
   "/api/shop/checkout",
+  "/api/shop/checkout/preview",
+  "/api/public/rfq",
   "/api/production/terminal/daily-records",
   "/api/warehouse/project-material-issues",
   "/api/warehouse/project-material-returns",
@@ -37,7 +40,7 @@ export const idempotencyMiddleware = (req: Request, res: Response, next: NextFun
     return next();
   }
   // These handlers check the current authorization before replaying a database receipt.
-  if (durableReceiptRoutes.has(req.path.replace(/\/+$/, ""))) return next();
+  if (/^\/api\/shop\/orders\/[^/]+\/confirm-payment\/?$/i.test(req.path) || durableReceiptRoutes.has(req.path.replace(/\/+$/, ""))) return next();
 
   const rawKey = req.headers["idempotency-key"] || req.headers["x-idempotency-key"];
   if (!rawKey || typeof rawKey !== "string") {

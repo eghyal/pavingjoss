@@ -1,3 +1,5 @@
+import {purchaseIssue} from "@/utils/shopPurchase";
+import {ShopEmpty} from "./ShopEmpty";
 import React, { useState, useEffect } from "react";
 import {
   X,
@@ -55,7 +57,7 @@ function CartItemStepper({ productId, qty, onUpdateQty }: CartItemStepperProps) 
   };
 
   const handleBlur = () => {
-    if (localVal === "" || parseInt(localVal, 10) <= 0) {
+    if (localVal !== String(qty)) {
       setLocalVal(String(qty));
     }
   };
@@ -117,18 +119,7 @@ export function CartDrawer({
   const [internalPromoItems, setInternalPromoItems] = useState<ShopProduct[]>([]);
 
   // Filter strictly for Retail Direct Sale (Ready Stock) items with valid positive price - Made to Order / B2B items cannot be advertised in cart
-  const isEligibleForCartPromo = (p: ShopProduct) => {
-    if (!p) return false;
-    // Strictly exclude any Made to Order or unpriced items
-    if (p.availability_type === "MAKE_TO_ORDER") {
-      return false;
-    }
-    const regularPrice = Number(p.unit_price) || 0;
-    if (regularPrice <= 0) {
-      return false;
-    }
-    return true;
-  };
+  const isEligibleForCartPromo = (p: ShopProduct) => p && !purchaseIssue(p,Math.max(1,p.moq || 1));
 
   // If promoProducts is provided via props, use it; otherwise fetch fallback promo products
   useEffect(() => {
@@ -354,17 +345,12 @@ export function CartDrawer({
               <div className="w-12 h-12 rounded-2xl bg-stone-100 flex items-center justify-center mb-2.5 text-stone-400">
                 <ShoppingBag className="w-6 h-6" />
               </div>
-              <p className="text-xs sm:text-sm font-bold text-stone-800 mb-1">
-                Your Cart is Empty
-              </p>
-              <p className="text-xs text-stone-400 max-w-sm mb-4 leading-relaxed">
-                Select paving blocks, curbstones, or concrete materials from the catalog to begin your order.
-              </p>
+              <ShopEmpty title="Keranjang masih kosong" detail="Pilih produk dari katalog." />
               <button
                 onClick={onClose}
                 className="px-4 py-2 bg-[#b02524] hover:bg-[#8e1d1c] text-white text-xs font-bold rounded-lg transition-all cursor-pointer"
               >
-                Explore Products
+                Lanjut belanja
               </button>
             </div>
           ) : (
@@ -469,7 +455,7 @@ export function CartDrawer({
               onClick={onProceedCheckout}
               className="w-full py-3 px-4 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs sm:text-sm shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
-              <span>Proceed to Checkout</span>
+              <span>Bayar</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 

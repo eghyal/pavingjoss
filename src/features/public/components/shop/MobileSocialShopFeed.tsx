@@ -1,3 +1,6 @@
+import "./shopMosaic.css";
+import {ShopEmpty} from "./ShopEmpty";
+import {inquiryOnly} from "@/utils/shopPurchase";
 import React, { useRef, useState } from "react";
 import {
   ArrowRight,
@@ -24,6 +27,26 @@ interface MobileSocialShopFeedProps {
   onSwipeAddCart: (product: ShopProduct) => boolean;
   onViewDetail: (product: ShopProduct) => void;
   onOpenCatalog: () => void;
+  onInquiry: () => void;
+}
+
+function ProductMosaic({product}:{product:ShopProduct}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible,setVisible] = useState(false);
+  React.useEffect(()=>{
+    if (!ref.current || !("IntersectionObserver" in window)) return;
+    const observer=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting));
+    observer.observe(ref.current);
+    return ()=>observer.disconnect();
+  },[]);
+  const photos = [...new Set([product.image_url,...(Array.isArray(product.gallery_urls)?product.gallery_urls:[])].filter(Boolean))];
+  return <div className="shop-mosaic" ref={ref} data-visible={visible} aria-hidden>
+    {[0,1,2].map(row=><div key={row}>
+      {[0,1,2,0,1,2].map((col,i)=><img key={i} loading="lazy" decoding="async" alt="" draggable={false}
+        style={{flex:[36,58,48][(col+row)%3]}} src={photos[(row+col)%photos.length]}
+        onError={e=>{if(e.currentTarget.getAttribute("src")!==product.image_url)e.currentTarget.src=product.image_url;}}/>)}
+    </div>)}
+  </div>;
 }
 
 interface SlideCardProps {
@@ -69,9 +92,7 @@ function SocialProductSlide({
 
   const hasDiscount = product.promo_price > 0 && product.promo_price < product.unit_price;
   const displayPrice = hasDiscount ? product.promo_price : product.unit_price;
-  const isB2B =
-    product.availability_type === "MAKE_TO_ORDER" ||
-    (product.availability_type === "AUTO" && displayPrice <= 0);
+  const isB2B = inquiryOnly(product);
   const discountPct = hasDiscount
     ? Math.round(((product.unit_price - product.promo_price) / product.unit_price) * 100)
     : 0;
@@ -204,33 +225,7 @@ function SocialProductSlide({
       >
         {/* Background Visual Area (Crisp Bright Light Surface + Full Product Display) */}
         {hasValidCover ? (
-          <>
-            <img
-              loading="lazy"
-              decoding="async"
-              src={product.image_url}
-              alt={product.name}
-              draggable={false}
-              referrerPolicy="no-referrer"
-              onError={() => setFailedImage(product.image_url)}
-              className="absolute inset-0 w-full h-full object-cover object-center"
-            />
-            {/* Top & Bottom Soft Light Feathering so Floating Badges & Text Remain Razor Sharp */}
-            <div
-              className="absolute inset-x-0 top-0 h-24 pointer-events-none"
-              style={{
-                background:
-                  "linear-gradient(180deg, rgba(250,249,246,0.72) 0%, rgba(250,249,246,0.18) 60%, rgba(250,249,246,0) 100%)",
-              }}
-            />
-            <div
-              className="absolute inset-x-0 bottom-0 h-[56%] pointer-events-none"
-              style={{
-                background:
-                  "linear-gradient(0deg, #faf9f6 0%, rgba(250,249,246,0.92) 38%, rgba(250,249,246,0) 100%)",
-              }}
-            />
-          </>
+          <ProductMosaic product={product} />
         ) : (
           <div className="absolute inset-0 grid place-items-center pb-[20dvh] bg-stone-100">
             <div className="grid justify-items-center gap-3 text-sm font-medium text-stone-600">
@@ -250,7 +245,7 @@ function SocialProductSlide({
           >
             {isB2B ? <FileText className="w-4 h-4" /> : <ShoppingBag className="w-4 h-4" />}
             <span className="text-xs font-black uppercase tracking-wider">
-              {isB2B ? "Ajukan RFQ" : "Masuk Keranjang"}
+              {isB2B ? "Kirim Inquiry" : "Masuk Keranjang"}
             </span>
           </div>
         )}
@@ -279,13 +274,14 @@ function SocialProductSlide({
         )}
 
         {/* Compact Bottom-Left Card: Focal-Point Title + Harga + Compact 3-Button Row */}
-        <div className="absolute left-3 bottom-[max(110px,calc(env(safe-area-inset-bottom)+96px))] z-20 w-[calc(100%-24px)] max-w-[272px] min-w-0 pointer-events-auto">
-          <div className="bg-white/95 backdrop-blur-md border border-stone-200/95 rounded-2xl px-3.5 py-4  shadow-[0_14px_32px_-12px_rgba(28,25,23,0.18)] flex flex-col justify-between gap-3.5">
+        <div className="absolute left-3 bottom-[max(110px,calc(env(safe-area-inset-bottom)+96px))] z-20 w-[calc(100%-24px)] max-w-[320px] min-w-0 pointer-events-auto">
+          <div className="bg-white border border-stone-200/95 rounded-2xl px-3.5 py-4  shadow-[0_14px_32px_-12px_rgba(28,25,23,0.18)] flex flex-col justify-between gap-3.5">
             {/* 1. Focal-Point Nama Item & 2. Harga (Base + Promo) */}
             <div
               onClick={() => onViewDetail(product)}
-              className="cursor-pointer space-y-1.5 min-w-0"
+              className="cursor-pointer space-y-1.5 min-w-0 flow-root"
             >
+              {hasValidCover && <img src={product.image_url} alt="" className="float-left mr-3 size-16 rounded-xl object-cover" draggable={false} onError={()=>setFailedImage(product.image_url)} />}
               <h2 className="text-[19px] font-black text-stone-950 leading-[1.16] tracking-tight line-clamp-2">
                 {product.name}
               </h2>
@@ -365,7 +361,7 @@ function SocialProductSlide({
                       isB2B ? "Kirim Inquiry" : "Ditambahkan ke Keranjang",
                     );
                 }}
-                aria-label={isB2B ? `Kirim Inquiry ${product.name}` : `Beli ${product.name}`}
+                aria-label={isB2B ? `Kirim Inquiry ${product.name}` : `Tambah ke keranjang ${product.name}`}
                 className="flex-1 min-w-0 h-11 px-3 rounded-lg bg-[#b02524] hover:bg-[#961f1e] border border-[#b02524] text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer touch-manipulation"
               >
                 {isB2B ? (
@@ -373,7 +369,7 @@ function SocialProductSlide({
                 ) : (
                   <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span className="truncate">{isB2B ? "Inquiry" : "Beli"}</span>
+                <span className="truncate">{isB2B ? "Inquiry" : "Tambah"}</span>
               </button>
             </div>
           </div>
@@ -393,7 +389,7 @@ export function MobileSocialShopFeed({
   onSwipeAddWishlist,
   onSwipeAddCart,
   onViewDetail,
-  onOpenCatalog,
+  onOpenCatalog, onInquiry,
 }: MobileSocialShopFeedProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -444,20 +440,7 @@ export function MobileSocialShopFeed({
         <div className="w-14 h-14 rounded-2xl bg-white border border-stone-200 flex items-center justify-center text-stone-500 shadow-2xs">
           <Package className="w-7 h-7" />
         </div>
-        <div>
-          <p className="text-sm font-black text-stone-900">Belum Ada Produk di Feed</p>
-          <p className="text-xs text-stone-600 mt-1 max-w-xs">
-            Buka tab Katalog untuk melihat semua item &amp; pengajuan RFQ custom.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenCatalog}
-          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#b02524] text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs"
-        >
-          <Layers className="w-4 h-4" />
-          <span>Buka Katalog</span>
-        </button>
+        <ShopEmpty title="Belum ada produk pilihan" detail="Jelajahi pilihan di katalog." catalog={onOpenCatalog} inquiry={onInquiry}/>
       </div>
     );
   }

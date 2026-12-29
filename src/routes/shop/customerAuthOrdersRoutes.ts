@@ -1,3 +1,5 @@
+import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../../services/production/commandReceiptService.ts";
+import { shopOperationPattern, paymentInstructions } from "./shopPayment.ts";
 import { randomBytes } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import db from "../../db/database.ts";
@@ -171,9 +173,17 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         orders: true,
         orders_owner_scoped: true,
         rfq: true,
+        durable_operations: true,
+        checkout: true,
+        payments: true,
+        pickup: true,
+        delivery: true,
+        delivery_by_postal_code: true,
         wishlist: true,
         privacy: true,
       },
+      pickup: {address: paymentInstructions.pickup_location},
+      bank_transfer: paymentInstructions.bank_transfer,
     });
   });
   shopRouter.post("/api/track/activity", (req, res) => {
@@ -757,19 +767,6 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         itemsByOrderId.set(item.order_id, list);
       }
 
-      const paymentInstructions = {
-        bank_transfer: {
-          bank_name: "BCA (Bank Central Asia)",
-          account_number: "8920-1111-3993",
-          account_holder: "CV. Batu Emas Group (Paving Joss)",
-        },
-        qris: {
-          merchant_name: "PAVING JOSS - CV BATU EMAS",
-          nmid: "ID1020039201928",
-        },
-        pickup_location: "Pabrik Utama Paving Joss: Dusun Petahunan, Gambiran, Kab. Banyuwangi, Jawa Timur 68486",
-        whatsapp_support: "+6281111113993",
-      };
 
       const enriched = verifiedOrders.map((ord) => ({
         ...ord,
@@ -826,19 +823,6 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         WHERE soi.order_id = ?
       `).all(order.id);
 
-      const paymentInstructions = {
-        bank_transfer: {
-          bank_name: "BCA (Bank Central Asia)",
-          account_number: "8920-1111-3993",
-          account_holder: "CV. Batu Emas Group (Paving Joss)",
-        },
-        qris: {
-          merchant_name: "PAVING JOSS - CV BATU EMAS",
-          nmid: "ID1020039201928",
-        },
-        pickup_location: "Pabrik Utama Paving Joss: Dusun Petahunan, Gambiran, Kab. Banyuwangi, Jawa Timur 68486",
-        whatsapp_support: "+6281111113993",
-      };
 
       res.json({
         success: true,
@@ -870,6 +854,13 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
       if (!canAccessShopOrder(req, order)) {
         return res.status(403).json({ success: false, error: "Akses pesanan tidak terverifikasi." });
       }
+      const operation = req.get("Idempotency-Key");
+      const owner = shopProofOwner(req);
+      if(operation && (!owner?.startsWith("customer:") || !shopOperationPattern.test(operation))) return res.status(400).json({error:"ID pembayaran tidak valid."});
+      const key = operation ? `SHOP_PAYMENT:${owner}:${operation.toLowerCase()}` : null;
+      const payload = {order:order.id,body:req.body};
+      if (lookupCommandReceipt(db,key,"SHOP_PAYMENT",payload)) return res.json({success:true,data:{accepted:true}});
+      if (!payment_proof_url && !String(payment_ref || "").trim()) return res.status(400).json({error:"Sertakan referensi atau bukti pembayaran."});
       if (["CANCELLED", "COMPLETED"].includes(order.order_status) ||
           ["PAID", "VERIFIED"].includes(order.payment_status)) {
         return res.status(409).json({ success: false, error: "Status pesanan sudah final. Muat ulang pesanan." });
@@ -889,6 +880,11 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
           : order.payment_ref || "Konfirmasi pembayaran dikirim pelanggan";
 
       const saved = db.transaction(() => {
+        if (lookupCommandReceipt(db,key,"SHOP_PAYMENT",payload)) return true;
+        const current = db.prepare("SELECT payment_status, order_status, payment_proof_url, payment_ref FROM shop_orders WHERE id=?").get(order.id) as typeof order;
+        if (["PAID","VERIFIED"].includes(current.payment_status) || ["COMPLETED","CANCELLED"].includes(current.order_status)) return false;
+        if (current.payment_status === "AWAITING_VERIFICATION" && (current.payment_proof_url !== (payment_proof_url || null) || current.payment_ref !== resolvedRef))
+          throw new IdempotencyConflictError("Payment submitted");
         if (payment_proof_url && !bindShopProof(req, payment_proof_url, order.id)) return false;
         db.prepare(`
           UPDATE shop_orders
@@ -902,6 +898,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
           payment_proof_url || null,
           order.id
         );
+        storeCommandReceipt(db,key,"SHOP_PAYMENT",payload,200,{accepted:true});
         return true;
       }).immediate();
       if (!saved) {
@@ -926,10 +923,12 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         message: "Konfirmasi dan bukti pembayaran berhasil disimpan. Tim Finance sedang memverifikasi.",
         data: {
           ...updatedOrder,
+          accepted:true,
           items,
         },
       });
     } catch (err: any) {
+      if(err instanceof IdempotencyConflictError) return res.status(409).json({error:"Konfirmasi sudah diproses. Muat ulang pesanan."});
       console.error("[Shop API] Payment confirm error:", err);
       res.status(500).json({ success: false, error: "Failed to confirm payment" });
     }

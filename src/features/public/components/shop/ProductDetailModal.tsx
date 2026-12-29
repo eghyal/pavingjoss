@@ -1,3 +1,4 @@
+import {inquiryOnly,purchaseIssue} from "@/utils/shopPurchase";
 import React, { useState, useMemo, useEffect } from "react";
 import { X, Plus, Minus, ShoppingBag, ShieldCheck, Truck, ArrowRight, ChevronLeft, ChevronRight, Image as ImageIcon, Package } from "lucide-react";
 import { ShopProduct } from "@/types/shop";
@@ -8,8 +9,8 @@ interface ProductDetailModalProps {
   children?:React.ReactNode;
   product: ShopProduct | null;
   onClose: () => void;
-  onAddToCart: (product: ShopProduct, qty: number) => void;
-  onInstantBuy: (product: ShopProduct, qty: number) => void;
+  onAddToCart: (product: ShopProduct, qty: number) => boolean;
+  onInstantBuy: (product: ShopProduct, qty: number) => boolean;
   onOpenContactSales?: (product: ShopProduct) => void;
 }
 
@@ -81,11 +82,8 @@ export function ProductDetailModal({
     product && product.promo_price > 0 && product.promo_price < product.unit_price
   );
   const unitPrice = product ? (hasDiscount ? product.promo_price : product.unit_price) : 0;
-  const isB2B = Boolean(
-    product &&
-      (product.availability_type === "MAKE_TO_ORDER" ||
-        (product.availability_type === "AUTO" && unitPrice <= 0))
-  );
+  const isB2B = product && inquiryOnly(product);
+  const issue = product && !isB2B ? purchaseIssue(product,qty) : null;
   const totalPrice = unitPrice * qty;
   const totalWeight = (product?.weight_kg || 2.5) * qty;
 
@@ -102,14 +100,12 @@ export function ProductDetailModal({
 
   const handleAdd = () => {
     if (!product) return;
-    onAddToCart(product, Math.max(1, qty));
-    onClose();
+    if(onAddToCart(product, qty)) onClose();
   };
 
   const handleBuyNow = () => {
     if (!product) return;
-    onInstantBuy(product, Math.max(1, qty));
-    onClose();
+    if(onInstantBuy(product, qty)) onClose();
   };
 
   return (
@@ -128,7 +124,7 @@ export function ProductDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-3.5 right-3.5 z-30 p-1.5 text-stone-400 hover:text-stone-700 bg-white/90 hover:bg-stone-100 rounded-xl backdrop-blur-xs border border-stone-200/60 transition-colors cursor-pointer shadow-xs"
+            className="absolute top-3 right-3 z-30 grid size-11 place-items-center text-stone-700 hover:text-stone-700 bg-white/90 hover:bg-stone-100 rounded-xl backdrop-blur-xs border border-stone-200/60 transition-colors cursor-pointer shadow-xs"
             aria-label="Tutup detail produk"
           >
             <X className="w-4 h-4" />
@@ -142,9 +138,9 @@ export function ProductDetailModal({
               <div className="relative aspect-4/3 sm:aspect-square w-full rounded-2xl bg-stone-100 overflow-hidden border border-stone-200/80 shadow-xs flex items-center justify-center group">
                 {!isCurrentBroken ? (
                   <img
-                    src={currentImage}
+                    key={currentImage} src={currentImage}
                     alt={`${product.name} - foto ${selectedImageIndex + 1}`}
-                    className="w-full h-full object-cover transition-all duration-300"
+                    className="w-full h-full object-contain motion-safe:animate-in motion-safe:fade-in duration-300"
                     referrerPolicy="no-referrer"
                     onError={() =>
                       setBrokenMap((prev) => ({ ...prev, [currentImage]: true }))
@@ -210,7 +206,7 @@ export function ProductDetailModal({
                 <div>
                   <div className="flex items-center gap-1.5 mb-1 text-[10px] font-bold text-stone-400 uppercase tracking-wider">
                     <ImageIcon className="w-3 h-3 text-stone-400" />
-                    <span>Photo Gallery ({allImages.length})</span>
+                    <span>Galeri foto ({allImages.length})</span>
                   </div>
                   <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
                     {allImages.map((imgUrl, idx) => (
@@ -226,7 +222,7 @@ export function ProductDetailModal({
                       >
                         <img
                           src={imgUrl}
-                          alt={`Thumbnail ${idx + 1}`}
+                          alt={`Foto ${idx + 1}`}
                           className="w-full h-full object-cover"
                           referrerPolicy="no-referrer"
                           onError={() =>
@@ -243,12 +239,12 @@ export function ProductDetailModal({
             {/* Quality Note */}
             <div className="mt-4 pt-3 border-t border-stone-200/60 hidden md:flex items-center gap-2 text-[11px] text-stone-500">
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Authentic production photos from CV Batu Emas</span>
+              <span>Foto produk CV Batu Emas</span>
             </div>
           </div>
 
           {/* Right Column: Details & Order Controls (7 cols) */}
-          <div className="md:col-span-7 p-5 sm:p-7 flex flex-col justify-between">
+          <div className="md:col-span-7 min-w-0 wrap-anywhere p-4 sm:p-7 flex flex-col justify-between">
             <div>
               {/* Category & Item Code */}
               <div className="flex items-center gap-2 mb-2">
@@ -270,7 +266,7 @@ export function ProductDetailModal({
                 <div>
                   {!isB2B && unitPrice > 0 ? (
                     <div className="flex items-baseline gap-2">
-                      <span className="text-2xl sm:text-3xl font-black text-stone-900 font-mono tracking-tight">
+                      <span className="text-xl sm:text-2xl font-extrabold text-[#b02524] tabular-nums tracking-tight">
                         {formatIDR(unitPrice)}
                       </span>
                       <span className="text-xs font-bold text-stone-500">
@@ -281,14 +277,14 @@ export function ProductDetailModal({
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center gap-2">
                         <span className="text-xl sm:text-2xl font-black text-amber-900 font-sans tracking-tight">
-                          Custom Order
+                          Produk khusus
                         </span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                          Made to Order
+                          Dibuat sesuai pesanan
                         </span>
                       </div>
                       <span className="text-[11px] text-stone-500 font-medium">
-                        Contact our sales team for project quotations and specifications
+                        Kirim spesifikasi untuk meminta penawaran.
                       </span>
                     </div>
                   )}
@@ -298,7 +294,7 @@ export function ProductDetailModal({
                         {formatIDR(product.unit_price)}
                       </span>
                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                        Save {Math.round(((product.unit_price - product.promo_price) / product.unit_price) * 100)}%
+                        Hemat {Math.round(((product.unit_price - product.promo_price) / product.unit_price) * 100)}%
                       </span>
                     </div>
                   )}
@@ -306,7 +302,7 @@ export function ProductDetailModal({
 
                 <div className="text-right">
                   <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider block">
-                    Unit Weight
+                    Berat satuan
                   </span>
                   <span className="text-xs font-mono font-bold text-stone-700">
                     {product.weight_kg || 2.5} kg / {product.uom}
@@ -318,36 +314,37 @@ export function ProductDetailModal({
               <div className="mt-4 space-y-2 text-xs">
                 {product.dimension && (
                   <div className="flex justify-between py-1 border-b border-stone-100">
-                    <span className="text-stone-500 font-medium">Dimensions</span>
+                    <span className="text-stone-500 font-medium">Dimensi</span>
                     <span className="font-bold text-stone-800">{product.dimension}</span>
                   </div>
                 )}
                 {product.spec && (
                   <div className="flex justify-between py-1 border-b border-stone-100">
-                    <span className="text-stone-500 font-medium">Specification</span>
+                    <span className="text-stone-500 font-medium">Spesifikasi</span>
                     <span className="font-bold text-stone-800">{product.spec}</span>
                   </div>
                 )}
                 <div className="flex justify-between py-1 border-b border-stone-100">
-                  <span className="text-stone-500 font-medium">Availability</span>
+                  <span className="text-stone-500 font-medium">Ketersediaan</span>
                   <span
                     className={`font-bold ${
                       isB2B
                         ? "text-amber-800"
-                        : product.available_qty > 0
+                        : product.available_qty >= Math.max(1,product.moq || 1)
                         ? "text-emerald-700"
                         : "text-amber-800"
                     }`}
                   >
                     {isB2B
-                      ? "Made to Order"
-                      : product.available_qty > 0
-                      ? "In Stock"
-                      : "In Production"}
+                      ? "Dibuat sesuai pesanan"
+                      : product.available_qty >= Math.max(1,product.moq || 1)
+                      ? `Tersedia ${product.available_qty} ${product.uom}`
+                      : "Stok tidak tersedia"}
                   </span>
                 </div>
               </div>
 
+              {!isB2B && <p className="mt-2 text-xs text-stone-600">Minimum pembelian {Math.max(1,product.moq || 1)} {product.uom}</p>}
               {/* Description */}
               {product.description && (
                 <div className="mt-3.5">
@@ -360,9 +357,9 @@ export function ProductDetailModal({
 
             {/* Stepper & Action Controls */}
             {children}
-            <div className="mt-6 pt-4 border-t border-stone-200/80">
+            <div className="[@media(min-height:560px)]:sticky bottom-0 z-10 mt-4 py-3 bg-white border-t border-stone-200/80">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div className="w-52 flex items-center justify-between border border-stone-300 rounded-xl overflow-hidden bg-stone-50 focus-within:ring-2 focus-within:ring-[#b02524]/20 focus-within:border-[#b02524] transition-all">
+                <div className="w-40 flex items-center justify-between border border-stone-300 rounded-xl overflow-hidden bg-stone-50 focus-within:ring-2 focus-within:ring-[#b02524]/20 focus-within:border-[#b02524] transition-all">
                   <button
                     onClick={handleDecrement}
                     className="p-3 text-stone-600 hover:bg-stone-200 transition-colors cursor-pointer shrink-0"
@@ -400,15 +397,16 @@ export function ProductDetailModal({
 
                 <div className="text-right">
                   <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider block">
-                    {isB2B ? "Project Quantity" : `Total (${totalWeight.toLocaleString()} kg)`}
+                    {isB2B ? "Jumlah" : `Total (${totalWeight.toLocaleString()} kg)`}
                   </span>
                   <span className={`text-lg sm:text-xl font-black font-mono ${isB2B ? "text-amber-900 font-sans" : "text-stone-900"}`}>
-                    {isB2B ? "Made to Order" : formatIDR(totalPrice)}
+                    {isB2B ? "Dibuat sesuai pesanan" : formatIDR(totalPrice)}
                   </span>
                 </div>
               </div>
 
               {/* Action Buttons */}
+              {issue && <p role="status" className="mb-2 text-xs text-red-800">{issue}</p>}
               {isB2B ? (
                 <button
                   type="button"
@@ -422,24 +420,24 @@ export function ProductDetailModal({
                   className="w-full py-3 px-3.5 rounded-xl bg-amber-800 hover:bg-amber-900 active:bg-amber-950 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer active:scale-98"
                 >
                   <ShoppingBag className="w-4 h-4 text-amber-200" />
-                  <span>Request Quotation</span>
+                  <span>Kirim Inquiry</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-[1.6fr_1fr] gap-2.5">
                   <button
-                    onClick={handleAdd}
-                    className="py-3 px-3.5 rounded-xl border border-stone-300 hover:border-stone-400 hover:bg-stone-50 text-stone-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-98 shadow-xs"
+                    disabled={!!issue} onClick={handleAdd}
+                    className="min-h-12 disabled:opacity-50 py-3 px-2 rounded-xl border border-stone-300 hover:border-stone-400 hover:bg-stone-50 text-stone-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-98 shadow-xs"
                   >
                     <ShoppingBag className="w-3.5 h-3.5 text-stone-600" />
-                    <span>Add to Cart</span>
+                    <span>Tambah ke keranjang</span>
                   </button>
 
                   <button
-                    onClick={handleBuyNow}
-                    className="py-3 px-3.5 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-98"
+                    disabled={!!issue} onClick={handleBuyNow}
+                    className="min-h-12 disabled:opacity-50 py-3 px-2 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer active:scale-98"
                   >
-                    <span>Buy Now</span>
+                    <span>Bayar</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -449,11 +447,11 @@ export function ProductDetailModal({
               <div className="mt-3.5 pt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 border-t border-stone-100">
                 <span className="flex items-center gap-1 font-medium">
                   <Truck className="w-3.5 h-3.5 text-stone-400" />
-                  Fleet delivery or factory pickup
+                  Pengiriman atau ambil di pabrik
                 </span>
                 <span className="flex items-center gap-1 font-medium">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  SNI Quality Standard
+                  Mutu SNI
                 </span>
               </div>
             </div>

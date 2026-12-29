@@ -1,3 +1,7 @@
+import { shopOperationPattern } from "./shop/shopPayment.ts";
+import { extractShopCustomerToken } from "./shop/customerAuthOrdersRoutes.ts";
+import { resolveAuthenticatedShopCustomer } from "../services/shopCustomerAuthService.ts";
+import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../services/production/commandReceiptService.ts";
 import { mergeShopCms, type ShopBundleItem } from "../constants/cmsDefaults.ts";
 import { hrAttendanceRouter } from "./attendanceRoutes.ts";
 import bcrypt from "bcrypt";
@@ -543,7 +547,22 @@ export const hrRouter = Router();
         const cleanPhone = phone ? String(phone).trim() : "";
         const cleanEmail = email ? String(email).trim() : "";
         const cleanLocation = project_location ? String(project_location).trim() : "Jawa Timur";
-        const requestedQty = Math.max(1, Number(qty) || 100);
+        const requestedQty = Number(qty);
+        if (!cleanName || !(cleanEmail || cleanPhone) || !Number.isSafeInteger(requestedQty) || requestedQty < 1) {
+          return res.status(400).json({error:"Lengkapi kontak dan jumlah bulat positif."});
+        }
+        const fromShop = source_module === "SHOP" || source_module === "SHOP_STOREFRONT";
+        if (fromShop && (!project_location?.trim() || (!package_id && !item_id && (!item_name?.trim() || !uom?.trim()))))
+          return res.status(400).json({error:"Lengkapi material khusus, satuan dan lokasi."});
+        const operation = req.get("Idempotency-Key")?.toLowerCase();
+        const token = extractShopCustomerToken(req);
+        const customer = token && resolveAuthenticatedShopCustomer(db,token)?.shopCustomer;
+        if (token && !customer) return res.status(401).json({error:"Sesi telah berakhir."});
+        if (operation && !shopOperationPattern.test(operation)) return res.status(400).json({error:"ID inquiry tidak valid."});
+        const key = operation ? `SHOP_RFQ:${customer ? customer.id : "guest"}:${operation}` : null;
+        const replay = () => lookupCommandReceipt(db,key,"SHOP_RFQ",req.body);
+        const existing = replay();
+        if (existing) return res.json(existing.body);
         const nowIso = new Date().toISOString();
 
         // Bundle prices cover a complete package. Coverage in m² is descriptive.
@@ -571,15 +590,16 @@ export const hrRouter = Router();
             .get(item_id, item_id) as any;
         }
 
+        if (item_id && (!resolvedItem || resolvedItem.deleted_at ||
+            resolvedItem.is_published_shop !== 1 ||
+            (resolvedItem.shop_availability_type !== "MAKE_TO_ORDER" && Number(resolvedItem.unit_price) > 0))) {
+          return res.status(400).json({error:"Gunakan keranjang untuk produk katalog. Jelaskan kebutuhan khusus tanpa SKU."});
+        }
         const finalItemName =
           bundle?.name || resolvedItem?.name || item_name || "Paket Material Beton & Fabrikasi Proyek";
         const finalUom = bundle ? "paket" : resolvedItem?.uom || uom || "M2";
-        const basePrice =
-          Number(resolvedItem?.unit_price) > 0
-            ? Number(resolvedItem.unit_price)
-            : Number(unit_price) > 0
-            ? Number(unit_price)
-            : 125000;
+        const basePrice = bundle?.bundle_price || Math.max(0, Number(resolvedItem?.unit_price)) ||
+          (fromShop ? 0 : Math.max(0,Number(unit_price) || 125000));
 
         const dpp = Math.round(requestedQty * basePrice);
         const dppNilaiLain = Math.round(dpp * (11 / 12));
@@ -595,7 +615,9 @@ export const hrRouter = Router();
 
         let customerId = "";
 
-        db.transaction(() => {
+        const response = db.transaction(() => {
+          const previous = replay();
+          if(previous) return previous.body;
           // 1. Record in crm_leads
           db.prepare(
             `INSERT INTO crm_leads (id, name, contact_info, intent)
@@ -721,7 +743,7 @@ export const hrRouter = Router();
             resolvedItem?.id || null,
             resolvedItem?.item_code || item_code || null,
           );
-        })();
+
 
         logAudit(
           "PUBLIC_RFQ",
@@ -731,7 +753,7 @@ export const hrRouter = Router();
           `Created project RFQ quotation ${quotationNumber} for ${cleanCompany} (${finalItemName} x ${requestedQty} ${finalUom})`,
         );
 
-        res.json({
+        const result = {
           success: true,
           message: `Permintaan Penawaran Proyek berhasil tercatat dengan nomor ${quotationNumber}.`,
           data: {
@@ -745,8 +767,13 @@ export const hrRouter = Router();
             estimated_dpp: dpp,
             estimated_grand_total: grandTotal,
           },
-        });
+        };
+        storeCommandReceipt(db,key,"SHOP_RFQ",req.body,200,result);
+        return result;
+        }).immediate();
+        res.json(response);
       } catch (e: any) {
+        if(e instanceof IdempotencyConflictError) return res.status(409).json({error:"Data inquiry berubah."});
         console.error("Failed to create public RFQ:", e);
         res.status(500).json({
           error: e.message || "Gagal membuat pengajuan penawaran proyek.",

@@ -1,3 +1,5 @@
+import { inquiryOnly, purchaseIssue } from "@/utils/shopPurchase";
+import { ShopEmpty } from "../components/shop/ShopEmpty";
 import { QuickMenu, CategoryRail, ShopGuide } from "../components/shop/MobileShopExperience";
 import { MobileSocialShopFeed } from "../components/shop/MobileSocialShopFeed";
 import { ShopMobileBottomNav, type ShopMobileTab } from "../components/shop/ShopMobileBottomNav";
@@ -39,7 +41,6 @@ import { formatIDR } from "@/utils/format";
 import {
   ShieldCheck,
   Truck,
-  Sparkles,
   Filter,
   ChevronDown,
   RefreshCw,
@@ -109,6 +110,7 @@ export default function Shop() {
     updateQty,
     removeFromCart,
     clearCart,
+    removeOrderedLines,
     hydrateFromSnapshot,
   } = useShopCart(customer?.id);
 
@@ -466,44 +468,29 @@ export default function Shop() {
 
   const handleAddToCart = useCallback(
     (product: ShopProduct, qty: number) => {
-      const isMto =
-        product.availability_type === "MAKE_TO_ORDER" ||
-        (product.availability_type === "AUTO" &&
-          (product.promo_price > 0 ? product.promo_price : product.unit_price) <= 0);
-
-      if (isMto) {
+      if (inquiryOnly(product)) {
         handleOpenRfqModal(product);
-        return;
+        return false;
       }
-
-      if (
-        (cartItems.find((line) => line.product.id === product.id)?.qty || 0) + qty >
-        product.available_qty
-      ) {
-        showToast("Jumlah melebihi stok tersedia.", "error");
-        return;
+      const issue = purchaseIssue(product,qty + (cartItems.find(line=>line.product.id===product.id)?.qty ?? 0));
+      if (issue || !addToCart(product,qty)) {
+        showToast(issue || "Keranjang berubah atau tidak dapat disimpan. Periksa kembali.", "error");
+        return false;
       }
-      trackCartAdd(product, qty);
-      addToCart(product, qty);
+      trackCartAdd(product,qty);
+      return true;
     },
     [addToCart, handleOpenRfqModal, cartItems, showToast],
   );
 
   const handleInstantBuy = useCallback(
     (product: ShopProduct, qty: number) => {
-      if (
-        (cartItems.find((line) => line.product.id === product.id)?.qty || 0) + qty >
-        product.available_qty
-      ) {
-        showToast("Jumlah melebihi stok tersedia.", "error");
-        return;
-      }
-      trackCartAdd(product, qty);
-      addToCart(product, qty);
+      if(!handleAddToCart(product,qty)) return false;
       setIsCartOpen(false);
       setIsCheckoutOpen(true);
+      return true;
     },
-    [addToCart, cartItems, showToast],
+    [handleAddToCart],
   );
 
   const promoProducts = useMemo(
@@ -520,7 +507,7 @@ export default function Shop() {
   );
 
   const handleAddPromoItem = useCallback(
-    (promoProduct: ShopProduct) => handleAddToCart(promoProduct, 1),
+    (promoProduct: ShopProduct) => handleAddToCart(promoProduct, Math.max(1,promoProduct.moq || 1)),
     [handleAddToCart],
   );
 
@@ -552,8 +539,7 @@ export default function Shop() {
         (pendingAuthAction.isInstantBuy || pendingAuthAction.actionType === "INSTANT_BUY") &&
         pendingAuthAction.product
       ) {
-        addToCart(pendingAuthAction.product, pendingAuthAction.qty || 1);
-        setIsCheckoutOpen(true);
+        handleInstantBuy(pendingAuthAction.product,pendingAuthAction.qty || 1);
       } else if (pendingAuthAction.product) {
         addToCart(pendingAuthAction.product, pendingAuthAction.qty || 1);
       }
@@ -577,6 +563,8 @@ export default function Shop() {
   };
 
   const handleProceedToCheckout = () => {
+    const issue = cartItems.map(line=>purchaseIssue(line.product,line.qty)).find(Boolean);
+    if(!cartItems.length || issue) return showToast(issue || "Keranjang masih kosong.", "error");
     setIsCartOpen(false);
     setIsCheckoutOpen(true);
   };
@@ -594,7 +582,7 @@ export default function Shop() {
       return;
     }
     setLastPlacedOrder(orderData);
-    clearCart();
+    removeOrderedLines(orderData.items ?? []);
     fetchCustomerOrders(customer);
   };
 
@@ -636,46 +624,13 @@ export default function Shop() {
     const orderItems = Array.isArray(order?.items) ? order.items : [];
     if (orderItems.length === 0) return;
 
+    let added = 0;
     for (const item of orderItems) {
-      const matchedProduct = products.find(
-        (p) =>
-          p.id === item.item_id ||
-          (p.item_code && p.item_code === item.item_code) ||
-          p.name === item.item_name,
-      );
-
-      const qtyToBuy = Math.max(1, Number(item.qty) || 1);
-
-      if (matchedProduct) {
-        addToCart(matchedProduct, qtyToBuy);
-      } else {
-        const unitPrice =
-          Number(item.unit_price) ||
-          (item.total_price && item.qty ? Number(item.total_price) / Number(item.qty) : 0);
-        const fallbackProduct: ShopProduct = {
-          id: item.item_id || item.item_code || `ITEM-${Date.now()}`,
-          item_code: item.item_code || "SKU",
-          name: item.item_name || "Material Paving Joss",
-          category: item.category || "Material Beton",
-          uom: item.uom || "Unit",
-          unit_price: unitPrice,
-          promo_price: 0,
-          weight_kg: Number(item.weight_kg) || 2.5,
-          image_url: item.image_url || "",
-          gallery_urls: [],
-          badge: "",
-          is_featured: 0,
-          availability_type: "READY_STOCK",
-          lead_time_days: 3,
-          moq: Number(item.moq) || 1,
-          technical_specs: "",
-          description: "",
-          available_qty: 999,
-        };
-        addToCart(fallbackProduct, qtyToBuy);
-      }
+      const product = products.find(p => item.item_id ? p.id === item.item_id : p.item_code && p.item_code === item.item_code);
+      if (product && addToCart(product,Number(item.qty))) added++;
     }
-
+    if(added !== orderItems.length) showToast("Sebagian produk tidak tersedia. Periksa kembali katalog.","error");
+    if(!added) return;
     setIsTrackingOpen(false);
     setIsCartOpen(true);
   };
@@ -839,14 +794,8 @@ export default function Shop() {
             onSwipeAddWishlist={(p) => {
               if (!wishlist.ids.includes(p.id)) void wishlist.toggle(p.id);
             }}
-            onSwipeAddCart={(p) => {
-              const qty = Math.max(1, p.moq || 1);
-              handleAddToCart(p, qty);
-              return (
-                (cartItems.find((line) => line.product.id === p.id)?.qty || 0) + qty <=
-                p.available_qty
-              );
-            }}
+            onSwipeAddCart={(p) => handleAddToCart(p,Math.max(1,p.moq || 1))}
+            onInquiry={()=>handleOpenRfqModal(null)}
             onViewDetail={handleViewDetail}
             onOpenCatalog={() => navigateShop("CATALOG")}
           />
@@ -883,6 +832,7 @@ export default function Shop() {
             {tab === "ORDERS" ? (
               <>
                 {isLoadingOrders && <p className="p-4">Memuat pesanan…</p>}
+                {!isLoadingOrders && customer && !customerOrders.length && <ShopEmpty title="Belum ada pesanan" detail="Pesanan baru akan tampil di sini."/>}
                 {customerOrders.map((o) => (
                   <button
                     key={o.order_number}
@@ -1273,56 +1223,11 @@ export default function Shop() {
                 <span>Coba Muat Ulang</span>
               </button>
             </div>
-          ) : savedOnly && !shown.length ? (
-            <p className="py-12 text-center">
-              Tidak ada favorit yang sesuai.{" "}
-              <button className="font-bold text-red-700" onClick={() => setSavedOnly(false)}>
-                Lihat katalog
-              </button>
-            </p>
-          ) : products.length === 0 ? (
-            /* Simple, Elegant, Non-Overinformative Showcase */
-            <div className="max-w-xl mx-auto py-12 px-6 sm:px-8 bg-white rounded-xl border border-stone-200/80 shadow-xs text-center my-6">
-              <div className="w-14 h-14 rounded-xl bg-red-50 text-[#b02524] flex items-center justify-center mx-auto mb-4">
-                <Sparkles className="w-6 h-6" />
-              </div>
-
-              <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
-                Katalog Sedang Dipersiapkan
-              </h2>
-
-              <p className="text-xs sm:text-sm text-stone-500 mt-2.5 max-w-md mx-auto leading-relaxed">
-                Kirim spesifikasi proyek untuk mendapatkan penawaran langsung dari tim kami.
-              </p>
-
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
-                <a
-                  href="https://wa.me/6281111113993?text=Halo%20Paving%20Joss,%20saya%20ingin%20konsultasi%20spesifikasi%20dan%20permintaan%20penawaran%20harga%20custom."
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full sm:w-auto px-6 py-3 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg font-bold text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 inline-flex items-center justify-center gap-2"
-                >
-                  <span>Konsultasi WhatsApp</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => handleOpenRfqModal(null)}
-                  className="group w-full sm:w-auto px-5 py-3 bg-gradient-to-r from-red-50 via-white to-amber-50/70 hover:from-[#b02524] hover:to-[#961f1e] text-[#b02524] hover:text-white border border-[#b02524]/25 hover:border-[#b02524] rounded-xl font-bold text-xs uppercase tracking-wider transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>Kirim Inquiry</span>
-                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                </button>
-              </div>
-
-              <div className="mt-8 pt-6 border-t border-stone-100 hidden md:flex flex-wrap items-center justify-center gap-3 text-[11px] font-medium text-stone-400">
-                <span>✓ Standar Mutu SNI &amp; Teruji</span>
-                <span>•</span>
-                <span>✓ Custom Dimensi &amp; CAD</span>
-                <span>•</span>
-                <span>✓ Pengiriman Langsung ke Site</span>
-              </div>
-            </div>
+          ) : !shown.length ? (
+            <ShopEmpty title={savedOnly?"Belum ada favorit":searchQuery?"Produk tidak ditemukan":"Belum ada produk"}
+              detail={savedOnly?"Ketuk hati untuk menyimpan produk.":"Coba kata kunci atau kategori lain."}
+              catalog={savedOnly?()=>{setSavedOnly(false);setSearchQuery("");setSelectedCategory("ALL");}:undefined}
+              inquiry={()=>handleOpenRfqModal(null)} />
           ) : (
             <div
               ref={productsGridRef}
@@ -1478,7 +1383,11 @@ export default function Shop() {
         items={cartItems}
         subtotal={subtotal}
         totalWeightKg={totalWeightKg}
-        onUpdateQty={updateQty}
+        onUpdateQty={(id,qty)=>{
+          const line=cartItems.find(i=>i.product.id===id);
+          const issue=line && qty>0 && purchaseIssue(line.product,qty);
+          if(issue) showToast(issue,"error"); else updateQty(id,qty);
+        }}
         onRemoveItem={removeFromCart}
         onClearCart={clearCart}
         onProceedCheckout={handleProceedToCheckout}
