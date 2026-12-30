@@ -111,10 +111,10 @@ export default function Warehouse() {
       setActiveTab("PENDING");
     } else if (tabParam === "STO" && isWarehouseFullAccess) {
       setActiveTab("STO");
-    } else if (isRestrictedStockOnly && activeTab !== "STOCK") {
+    } else if (tabParam === "STOCK" || isRestrictedStockOnly) {
       setActiveTab("STOCK");
     }
-  }, [searchParams, isWarehouseFullAccess, isQaQcUser, isRestrictedStockOnly, activeTab]);
+  }, [searchParams, isWarehouseFullAccess, isQaQcUser, isRestrictedStockOnly]);
 
   const {
     rows: inventory,
@@ -222,14 +222,9 @@ export default function Warehouse() {
 
   // Handle deep-link from Engineering BOM or Sales Quotation to open Register SKU modal
   useEffect(() => {
-    const tabParam = searchParams.get("tab");
     const openRegisterParam = searchParams.get("openRegister");
     const prefillNameParam = searchParams.get("prefillName");
     const prefillTypeParam = searchParams.get("prefillType");
-
-    if (tabParam === "STOCK" && activeTab !== "STOCK") {
-      setActiveTab("STOCK");
-    }
 
     if (openRegisterParam === "1") {
       const targetType = isSalesRestricted
@@ -252,7 +247,7 @@ export default function Warehouse() {
       nextParams.delete("prefillType");
       setSearchParams(nextParams, { replace: true });
     }
-  }, [searchParams, setSearchParams, activeTab, isSalesRestricted, isEngineeringRestricted]);
+  }, [searchParams, setSearchParams, isSalesRestricted, isEngineeringRestricted]);
 
   const handleScanSuccess = useCallback(
     async (val: string) => {

@@ -24,6 +24,7 @@ import {
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/shared/contexts/ToastContext";
 import { Button } from "@/shared/ui/Button";
+import { Modal } from "@/shared/ui/Modal";
 import { Input } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
 import {
@@ -167,7 +168,7 @@ function getTodayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function stockLabel(item: StoSessionItemRecord) {
+function stockLabel(item: Parameters<typeof stockCategory>[0]) {
   const key = stockCategory(item);
   return key === "MC" ? "Machine" : stockCategories[key];
 }
@@ -195,7 +196,10 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   const [opnameDate, setOpnameDate] = useState<string>(getTodayIsoDate());
   const [sessionNotes, setSessionNotes] = useState<string>("");
   const [formRows, setFormRows] = useState<StoFormRow[]>([]);
-  const [categoryLoaderValue, setCategoryLoaderValue] = useState<string>("RW");
+  const [itemPickerOpen, setItemPickerOpen] = useState(false);
+  const [itemCategory, setItemCategory] = useState<keyof typeof stockCategories | "">("");
+  const [itemSearch, setItemSearch] = useState("");
+  const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set());
   const [wotLoaderValue, setWotLoaderValue] = useState<string>("");
   const [isSubmittingForm, setIsSubmittingForm] = useState<boolean>(false);
 
@@ -310,35 +314,77 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     fetchStoData();
   }, [fetchStoData]);
 
-  // Add a single stock row
-  const handleAddStockRow = useCallback(() => {
-    const existing = new Set(formRows.filter(r => r.line_type === "RAW_MATERIAL").map(r => r.item_id));
-    const firstItem = warehouseCatalog.find(item => !existing.has(item.item_id));
-    if (!firstItem) {
-      showToast("No additional warehouse items available.", "error");
-      return;
-    }
-    setFormRows((prev) => [
-      ...prev,
-      {
-        row_key: `ROW-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        line_type: "RAW_MATERIAL",
-        wot_id: "",
-        wot_number: "",
-        project_id: "",
-        spk_number: "",
-        item_id: firstItem.item_id,
-        item_code: firstItem.item_code,
-        item_name: firstItem.item_name,
-        category: firstItem.category || firstItem.item_type || "RAW",
-        uom: firstItem.uom || "PCS",
-        unit_price: Number(firstItem.unit_price || 0),
-        erp_physical_qty: Number(firstItem.erp_physical_qty || 0),
-        real_physical_qty: String(firstItem.erp_physical_qty ?? 0),
-        notes: "",
-      },
-    ]);
-  }, [warehouseCatalog, formRows, showToast]);
+  const addedStockIds = useMemo(() => new Set(
+    formRows.filter(row => row.line_type === "RAW_MATERIAL").map(row => row.item_id)
+  ), [formRows]);
+  const availableStock = useMemo(() =>
+    warehouseCatalog.filter(item => !addedStockIds.has(item.item_id)),
+    [addedStockIds, warehouseCatalog]
+  );
+
+  const visibleStock = useMemo(() => {
+    if (!itemPickerOpen) return [];
+    const query = itemSearch.trim().toLowerCase();
+    return availableStock.filter(item =>
+      (!itemCategory || stockCategory(item) === itemCategory) &&
+      [item.item_code, item.item_name].some(value => (value ?? "").toLowerCase().includes(query))
+    );
+  }, [availableStock, itemCategory, itemPickerOpen, itemSearch]);
+
+  const selectedStock = itemPickerOpen ? availableStock.filter(item => pickedIds.has(item.item_id)) : [];
+  const allShownPicked = visibleStock.length > 0 && visibleStock.every(item => pickedIds.has(item.item_id));
+
+  function toggleShown() {
+    setPickedIds(previous => {
+      const next = new Set(previous);
+      for (const item of visibleStock) {
+        if (allShownPicked) next.delete(item.item_id);
+        else next.add(item.item_id);
+      }
+      return next;
+    });
+  }
+
+  function openStockPicker() {
+    setItemCategory("");
+    setItemSearch("");
+    setPickedIds(new Set());
+    setItemPickerOpen(true);
+  }
+
+  function toggleStockItem(id: string) {
+    setPickedIds(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function addSelectedStock() {
+    const rows: StoFormRow[] = selectedStock.map(item => ({
+      row_key: `STOCK-${item.item_id}-${Math.random().toString(36).slice(2)}`,
+      line_type: "RAW_MATERIAL",
+      wot_id: "",
+      wot_number: "",
+      project_id: "",
+      spk_number: "",
+      item_id: item.item_id,
+      item_code: item.item_code,
+      item_name: item.item_name,
+      category: item.category || item.item_type || "RAW",
+      uom: item.uom || "PCS",
+      unit_price: Number(item.unit_price || 0),
+      erp_physical_qty: Number(item.erp_physical_qty || 0),
+      real_physical_qty: String(item.erp_physical_qty ?? 0),
+      notes: "",
+    }));
+    setFormRows(previous => {
+      const added = new Set(previous.filter(row => row.line_type === "RAW_MATERIAL").map(row => row.item_id));
+      return [...previous, ...rows.filter(row => !added.has(row.item_id))];
+    });
+    setItemPickerOpen(false);
+  }
 
   // Add a single WOT-linked WIP row
   const handleAddWipWotRow = useCallback(() => {
@@ -378,53 +424,6 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       },
     ]);
   }, [activeWots, wipCatalog, showToast]);
-
-  // Auto-load stock by Category
-  const handleLoadCategoryItems = () => {
-    const matching = warehouseCatalog.filter((item) =>
-      categoryLoaderValue === "ALL" ||
-      (categoryLoaderValue === "ALL_NON_FG"
-        ? stockCategory(item) !== "FG"
-        : stockCategory(item) === categoryLoaderValue)
-    );
-
-    if (matching.length === 0) {
-      showToast("No items found in the selected category.", "info");
-      return;
-    }
-
-    const existingRawIds = new Set(
-      formRows.filter((r) => r.line_type === "RAW_MATERIAL").map((r) => r.item_id)
-    );
-
-    const newRows: StoFormRow[] = matching
-      .filter((m) => !existingRawIds.has(m.item_id))
-      .map((m) => ({
-        row_key: `ROW-${m.item_id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        line_type: "RAW_MATERIAL" as const,
-        wot_id: "",
-        wot_number: "",
-        project_id: "",
-        spk_number: "",
-        item_id: m.item_id,
-        item_code: m.item_code,
-        item_name: m.item_name,
-        category: m.category || m.item_type || "RAW",
-        uom: m.uom || "PCS",
-        unit_price: Number(m.unit_price || 0),
-        erp_physical_qty: Number(m.erp_physical_qty || 0),
-        real_physical_qty: String(m.erp_physical_qty ?? 0),
-        notes: "",
-      }));
-
-    if (newRows.length === 0) {
-      showToast("All items from this category are already in the form.", "info");
-      return;
-    }
-
-    setFormRows((prev) => [...prev, ...newRows]);
-    showToast(`Loaded ${newRows.length} warehouse material SKU(s).`, "success");
-  };
 
   // Auto-load WIP Materials from selected WOT
   const handleLoadWotMaterials = () => {
@@ -916,34 +915,34 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Top Sub-Navigation Bar (Form vs Ongoing & History Queue) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-stone-200 rounded-xl p-2.5 shadow-2xs">
-        <div className="inline-flex items-center gap-1 p-1 bg-stone-100 border border-stone-200/80 rounded-lg w-fit">
+      <div className="flex flex-col sm:flex-row flex-wrap sm:items-center justify-between gap-3 bg-white border border-stone-200 rounded-xl p-2.5 shadow-2xs">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-stone-100 border border-stone-200/80 rounded-lg max-w-full">
           <button
             type="button"
             onClick={() => setSubTab("FORM")}
             className={cn(
-              "px-3.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5",
+              "px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5",
               subTab === "FORM"
                 ? "bg-white text-stone-900 shadow-2xs"
                 : "text-stone-600 hover:text-stone-900"
             )}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>{editingStoId ? `REVISE ${editingStoNumber}` : "OPNAME SUBMISSION FORM"}</span>
+            <span>{editingStoId ? `REVISE ${editingStoNumber}` : "Opname Form"}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("QUEUE")}
             className={cn(
-              "px-3.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5",
+              "px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5",
               subTab === "QUEUE"
                 ? "bg-white text-stone-900 shadow-2xs"
                 : "text-stone-600 hover:text-stone-900"
             )}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>APPROVAL QUEUE &amp; HISTORY</span>
+            <span>Approvals &amp; History</span>
             <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.2 rounded bg-stone-200/70 text-stone-700">
               {sessions.length}
             </span>
@@ -956,9 +955,12 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-stone-500">
-          <span className="hidden md:inline">
-            Scope: Warehouse stock (RW, CS, FG, SP, TL) &amp; WIP on WOT
-          </span>
+          {subTab === "FORM" && (
+            <Button type="button" size="sm" onClick={openStockPicker}
+              leftIcon={<Plus className="size-4" />} disabled={isLoading && !warehouseCatalog.length}>
+              Add Item
+            </Button>
+          )}
           <Button
             size="icon-sm"
             variant="secondary"
@@ -972,8 +974,77 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       </div>
 
       {/* =====================================================================
-          SUB-TAB 1: ON-DEMAND STOCK OPNAME SUBMISSION FORM
+          SUB-TAB 1: ON-DEMAND STOCK Opname Form
          ===================================================================== */}
+        <Modal
+          isOpen={subTab === "FORM" && itemPickerOpen}
+          onClose={() => setItemPickerOpen(false)}
+          title="Add Item"
+          maxWidth="lg"
+          footer={
+            <Button type="button" onClick={addSelectedStock} disabled={!selectedStock.length}>
+              {selectedStock.length ? `Add ${selectedStock.length} ${selectedStock.length === 1 ? "item" : "items"}` : "Add selected"}
+            </Button>
+          }
+        >
+          <div className="space-y-3">
+            <div role="group" aria-label="Stock category" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {(["", ...Object.keys(stockCategories)] as Array<typeof itemCategory>).map(key => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={itemCategory === key}
+                  onClick={() => {
+                    setItemCategory(key);
+                    setItemSearch("");
+                  }}
+                  className={cn(
+                    "min-h-10 rounded-lg border px-2 py-2 text-xs font-medium transition-colors",
+                    itemCategory === key
+                      ? "border-stone-900 bg-stone-900 text-white"
+                      : "border-stone-200 text-stone-700 hover:bg-stone-50"
+                  )}
+                >
+                  {key ? stockCategories[key] : "All categories"}
+                </button>
+              ))}
+            </div>
+            <div>
+              <Input
+                aria-label="Search by SKU or item name"
+                placeholder="Search SKU or name"
+                value={itemSearch}
+                onChange={event => setItemSearch(event.target.value)}
+                leftIcon={<Search className="size-4" />}
+              />
+            </div>
+            <div role="group" aria-label="Warehouse items" className="max-h-[min(42vh,24rem)] divide-y divide-stone-100 overflow-y-auto rounded-lg border border-stone-200">
+              {visibleStock.length ? visibleStock.map(item => (
+                <label key={item.item_id} className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-stone-50 has-[:checked]:bg-stone-50">
+                  <input
+                    type="checkbox"
+                    checked={pickedIds.has(item.item_id)}
+                    onChange={() => toggleStockItem(item.item_id)}
+                    className="size-4 shrink-0 accent-stone-800"
+                  />
+                  <span className="min-w-0 break-words text-sm">
+                    <span className="block font-medium">{item.item_name}</span>
+                    <span className="block text-xs text-stone-500">{item.item_code}</span>
+                  </span>
+                </label>
+              )) : (
+                <p className="px-3 py-5 text-center text-sm text-stone-500">
+                  {availableStock.length ? "No matching items." : "No more warehouse items to add."}
+                </p>
+              )}
+            </div>
+            {visibleStock.length > 1 && (
+              <Button type="button" size="xs" variant="secondary" onClick={toggleShown}>
+                {allShownPicked ? "Clear shown" : "Select all shown"}
+              </Button>
+            )}
+          </div>
+        </Modal>
       {subTab === "FORM" && (
         <form onSubmit={handleSubmitForm} className="space-y-4">
           {editingStoId && (
@@ -1040,15 +1111,6 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                   type="button"
                   size="xs"
                   variant="secondary"
-                  onClick={handleAddStockRow}
-                  leftIcon={<Plus className="w-3.5 h-3.5" />}
-                >
-                  Add Stock Item
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="secondary"
                   onClick={handleAddWipWotRow}
                   leftIcon={<PackagePlus className="w-3.5 h-3.5" />}
                 >
@@ -1057,30 +1119,6 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Batch Load by Warehouse Category */}
-                <div className="flex items-center gap-1.5 bg-stone-50 border border-stone-200/80 rounded-lg p-1">
-                  <select
-                    aria-label="Stock category"
-                    value={categoryLoaderValue}
-                    onChange={(e) => setCategoryLoaderValue(e.target.value)}
-                    className="h-7 px-2 text-xs font-medium bg-white border border-stone-200 rounded-md text-stone-800 outline-none"
-                  >
-                    {Object.entries(stockCategories).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
-                    ))}
-                    <option value="ALL">All Warehouse Stock</option>
-                    <option value="ALL_NON_FG">All Non-FG Materials</option>
-                  </select>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="secondary"
-                    onClick={handleLoadCategoryItems}
-                  >
-                    Load Category
-                  </Button>
-                </div>
-
                 {/* Batch Load WIP Materials from Active WOT */}
                 <div className="flex items-center gap-1.5 bg-stone-50 border border-stone-200/80 rounded-lg p-1">
                   <select
@@ -1132,7 +1170,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                 {formRows.length === 0 ? (
                   <TableEmpty
                     colSpan={9}
-                    message="No items added yet. Click 'Add Stock Item', 'Add WIP on WOT', or use the quick loaders above."
+                    message="No items added yet. Use Add Item or Add WIP on WOT."
                   />
                 ) : (
                   formRows.map((row) => {
@@ -1207,7 +1245,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                           ) : (
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-stone-100 text-stone-600">
                               <Package className="w-3 h-3 text-stone-400" />
-                              Warehouse Stock
+                              {stockLabel(warehouseMap.get(row.item_id) ?? row)}
                             </span>
                           )}
                         </TableCell>
@@ -1224,7 +1262,8 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                                 selectedWot?.materials?.some((m) => m.item_id === item.item_id) ||
                                 false;
                               return (
-                                <option key={item.item_id} value={item.item_id}>
+                                <option key={item.item_id} value={item.item_id}
+                                  disabled={row.line_type === "RAW_MATERIAL" && item.item_id !== row.item_id && addedStockIds.has(item.item_id)}>
                                   {item.item_code} — {item.item_name}
                                   {isWotBomItem ? " [WOT BOM]" : ""}
                                 </option>
