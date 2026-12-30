@@ -66,7 +66,6 @@ function Artwork({ cms, url }: { cms: PublicCmsConfig; url: string }) {
           </div>
         )}
       </div>
-      <div className="event-divider" aria-hidden="true" />
       {hasImage && !repeat && (
         <>
           <button

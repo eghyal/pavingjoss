@@ -2,11 +2,10 @@
    Admin previews use the width of their own column, never the window. */
 [data-public-event],
 .event-frame {
-  --event-divider-size: clamp(7px, 0.65vw, 10px);
   --event-zoom-height: 44px;
 }
 [data-public-event] {
-  --ornament-height: calc(12.5vw + var(--event-divider-size));
+  --ornament-height: 12.5vw;
 }
 [data-public-event] :is(.paving-landing-header, .shop-brand-header) {
   /* Switch the header and hero palettes in the same frame. */
@@ -14,10 +13,10 @@
 }
 @media (max-width: 800px) {
   [data-public-event]:has(.event-enlarge) {
-    --ornament-height: calc(12.5vw + var(--event-divider-size) + var(--event-zoom-height));
+    --ornament-height: calc(12.5vw + var(--event-zoom-height));
   }
   [data-public-event]:has(.event-copy, .event-caption) {
-    --ornament-height: calc(max(86px, 12.5vw) + var(--event-divider-size));
+    --ornament-height: max(86px, 12.5vw);
   }
 }
 .event-frame {
@@ -87,9 +86,16 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-.event-divider {
-  height: var(--event-divider-size);
-  background: #101827;
+.event-ornament::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 26%;
+  pointer-events: none;
+  background: linear-gradient(to top, var(--event-nav-color, var(--brand-nav, #b50909)) 1px, transparent);
+}
+.event-copy, .event-caption {
+  z-index: 1;
 }
 .event-enlarge {
   display: none;

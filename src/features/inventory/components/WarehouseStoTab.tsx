@@ -1,3 +1,4 @@
+import { StockCountReport, type StoSessionDocument, type CanonicalStoStatus } from "@/shared/erp/StockCountReport";
 import { canCountWip, stockCategories, stockCategory } from "@/utils/stockOpname";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
@@ -44,7 +45,6 @@ import { cn, formatIDR } from "@/utils/format";
 import type { WarehouseInventoryItem } from "./StockTable";
 
 type StoLineType = "RAW_MATERIAL" | "WIP_WOT";
-type CanonicalStoStatus = "DRAFTED" | "PENDING_FINANCE" | "REVISION" | "AUTHORIZED";
 
 interface StoCatalogItem {
   item_id: string;
@@ -100,63 +100,6 @@ interface StoFormRow {
   erp_physical_qty: number;
   real_physical_qty: string;
   notes: string;
-}
-
-interface StoSessionItemRecord {
-  id: string;
-  sto_id: string;
-  line_type?: StoLineType;
-  wot_id?: string | null;
-  wot_number?: string | null;
-  project_id?: string | null;
-  spk_number?: string | null;
-  item_id: string;
-  item_code: string;
-  item_name: string;
-  item_type?: string;
-  category?: string;
-  uom: string;
-  unit_price: number;
-  erp_physical_qty: number;
-  erp_free_stock?: number;
-  allocated_stock?: number;
-  real_physical_qty: number;
-  variance_qty: number;
-  variance_value: number;
-  notes?: string;
-}
-
-interface StoSessionDocument {
-  id: string;
-  sto_number: string;
-  period_key: string;
-  opname_date: string;
-  status: string;
-  canonical_status: CanonicalStoStatus;
-  scope_type?: string;
-  total_sku_counted: number;
-  discrepancy_sku_count: number;
-  net_variance_value: number;
-  total_gain_value?: number;
-  total_loss_value?: number;
-  notes?: string;
-  reference_note?: string;
-  created_by?: string;
-  created_at?: string;
-  updated_at?: string;
-  spv_authorized_by?: string | null;
-  spv_authorized_at?: string | null;
-  warehouse_authorized_by?: string | null;
-  warehouse_authorized_at?: string | null;
-  authorized_by?: string | null;
-  authorized_at?: string | null;
-  revision_note?: string | null;
-  revised_by?: string | null;
-  revised_at?: string | null;
-  journal_entry_number?: string | null;
-  raw_item_count?: number;
-  wip_item_count?: number;
-  items: StoSessionItemRecord[];
 }
 
 interface WarehouseStoTabProps {
@@ -1638,80 +1581,17 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
 
                       {/* Workflow Actions */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {/* Stage 1: Awaiting Warehouse SPV / Manager PIN */}
-                        {status === "DRAFTED" && (
-                          <>
-                            {canSubmitForm && (
-                              <Button
-                                size="xs"
-                                variant="secondary"
-                                onClick={() => handleEditDocumentInForm(doc)}
-                                leftIcon={<Edit3 className="w-3.5 h-3.5" />}
-                              >
-                                Edit Form
-                              </Button>
-                            )}
-                            {canAuthorizeSpv && (
-                              <>
-                                <Button
-                                  size="xs"
-                                  variant="secondary"
-                                  onClick={() => setReviseModalDoc(doc)}
-                                  leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-                                >
-                                  Revise
-                                </Button>
-                                <Button
-                                  size="xs"
-                                  variant="primary"
-                                  onClick={() =>
-                                    setAuthModalState({
-                                      isOpen: true,
-                                      stage: "SPV",
-                                      doc,
-                                    })
-                                  }
-                                  leftIcon={<ShieldCheck className="w-3.5 h-3.5" />}
-                                >
-                                  SPV Authorize (PIN)
-                                </Button>
-                              </>
-                            )}
-                          </>
+                        <StockCountReport doc={doc} />
+                        {status === "DRAFTED" && canSubmitForm && (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => handleEditDocumentInForm(doc)}
+                            leftIcon={<Edit3 className="w-3.5 h-3.5" />}
+                          >
+                            Edit Form
+                          </Button>
                         )}
-
-                        {/* Stage 2: Pending Finance PIN */}
-                        {status === "PENDING_FINANCE" && (
-                          <>
-                            {(canAuthorizeFinance || canAuthorizeSpv) && (
-                              <Button
-                                size="xs"
-                                variant="secondary"
-                                onClick={() => setReviseModalDoc(doc)}
-                                leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
-                              >
-                                Return for Revision
-                              </Button>
-                            )}
-                            {canAuthorizeFinance && (
-                              <Button
-                                size="xs"
-                                variant="primary"
-                                onClick={() =>
-                                  setAuthModalState({
-                                    isOpen: true,
-                                    stage: "FINANCE",
-                                    doc,
-                                  })
-                                }
-                                leftIcon={<ShieldCheck className="w-3.5 h-3.5" />}
-                              >
-                                Finance Authorize &amp; Post GL
-                              </Button>
-                            )}
-                          </>
-                        )}
-
                         {/* Needs Revision: Load back into Opname Form */}
                         {status === "REVISION" && canSubmitForm && (
                           <Button
@@ -1847,6 +1727,25 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                           </TableBody>
                         </Table>
                       </div>
+                    )}
+                    {((status === "DRAFTED" && canAuthorizeSpv) ||
+                      (status === "PENDING_FINANCE" && (canAuthorizeFinance || canAuthorizeSpv))) && (
+                      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-4 py-3">
+                        <strong className="text-sm text-stone-800">
+                          {status === "DRAFTED" ? "Warehouse approval" : "Finance approval"}
+                        </strong>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => setReviseModalDoc(doc)}
+                            leftIcon={<RotateCcw className="size-4" />}>Return for Revision</Button>
+                          {(status === "DRAFTED" || canAuthorizeFinance) && (
+                            <Button size="sm" variant="primary" disabled={!doc.items?.length}
+                              onClick={() => setAuthModalState({ isOpen: true, stage: status === "DRAFTED" ? "SPV" : "FINANCE", doc })}
+                              leftIcon={<ShieldCheck className="size-4" />}>
+                              {status === "DRAFTED" ? "SPV Authorize (PIN)" : "Finance Authorize & Post GL"}
+                            </Button>
+                          )}
+                        </div>
+                      </footer>
                     )}
                   </div>
                 );

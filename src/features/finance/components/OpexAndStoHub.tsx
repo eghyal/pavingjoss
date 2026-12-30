@@ -1,3 +1,4 @@
+import { StockCountReport } from "@/shared/erp/StockCountReport";
 import { ReviseDocModal } from "@/shared/erp/ReviseDocModal";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
@@ -1324,31 +1325,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                         )}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
-                        {sto.canonical_status === "PENDING_FINANCE" && canAuthorizeFinance ? (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              size="xs"
-                              variant="primary"
-                              onClick={() => setSelectedStoForAuth(sto)}
-                              leftIcon={<CheckCircle2 className="w-3 h-3" />}
-                            >
-                              Authorize
-                            </Button>
-                            <Button
-                              size="icon-xs"
-                              variant="danger_soft"
-                              onClick={() => setStoForRevision(sto)}
-                              title="Return to Warehouse"
-                            >
-                              <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] font-mono text-stone-400">
-                            {sto.authorized_by
-                              ? `Finance · Approve by ‘${sto.authorized_by}’`
-                              : sto.status}
-                          </span>
+                        <StockCountReport doc={sto} />
+                        {sto.authorized_by && (
+                          <p className="mt-1 text-xs text-emerald-700">Finance · Approve by ‘{sto.authorized_by}’</p>
                         )}
                       </TableCell>
                     </TableRow>
@@ -1396,6 +1375,23 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                                 </div>
                               ))}
                             </div>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {sto.canonical_status === "PENDING_FINANCE" && canAuthorizeFinance && (
+                      <TableRow className="bg-stone-50">
+                        <TableCell colSpan={7}>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="mr-auto text-sm">Finance approval · {sto.sto_number}</strong>
+                            <Button size="sm" variant="secondary" onClick={() => setStoForRevision(sto)}>
+                              Return to Warehouse
+                            </Button>
+                            <Button size="sm" variant="primary" disabled={!sto.items?.length}
+                              leftIcon={<CheckCircle2 className="size-4" />}
+                              onClick={() => setSelectedStoForAuth(sto)}>
+                              Authorize &amp; Post GL
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
