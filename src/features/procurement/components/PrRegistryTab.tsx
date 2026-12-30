@@ -191,6 +191,7 @@ export const PrRegistryTab = memo(function PrRegistryTab({
             method: "POST",
             body: JSON.stringify({
               pr_id: authPrTarget.id,
+              expected_step: authPrTarget.workflow_step_index ?? 0,
               pin: pin.trim(),
               authorized_doc: `Authorized via MRP PR Registry by ${user?.name || user?.username}`,
             }),
@@ -202,6 +203,7 @@ export const PrRegistryTab = memo(function PrRegistryTab({
           setAuthPrTarget(null);
           fetchRegistryAndNetting();
         } else {
+          if (res.status === 409) { setAuthPrTarget(null); fetchRegistryAndNetting(); }
           showToast(res.error || "Authorization failed", "error");
         }
       } catch (err: any) {

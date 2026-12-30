@@ -1400,6 +1400,9 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         .get(pr_id) as any;
       if (!prDoc) return res.status(404).json({ error: "PR not found" });
 
+      if (prDoc.archived || prDoc.status !== "DRAFTED") {
+        return res.status(409).json({ error: "PR is no longer awaiting approval." });
+      }
       const prLineItems = db
         .prepare("SELECT id, item_id, qty, preferred_supplier_id FROM pr_items WHERE pr_id = ?")
         .all(pr_id) as Array<{ id: string; item_id: string; qty: number; preferred_supplier_id?: string | null }>;
@@ -1423,137 +1426,135 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         });
       }
 
-      // Sync live SSOT prices onto pr_items before authorization calculation
-      let syncedTotalCost = 0;
-      for (const li of prLineItems) {
-        const ssot = resolveSsotPriceFromDb(li.item_id, li.preferred_supplier_id, li.qty);
-        db.prepare("UPDATE pr_items SET unit_price = ? WHERE id = ?").run(ssot.unit_price, li.id);
-        syncedTotalCost += Number(li.qty || 0) * ssot.unit_price;
-      }
-      if (syncedTotalCost > 0) {
-        db.prepare("UPDATE purchase_requests SET total_estimated_cost = ? WHERE id = ?").run(
-          Math.round(syncedTotalCost),
-          pr_id,
-        );
-      }
-
-      const prAmount = Number(syncedTotalCost || prDoc.total_estimated_cost || 0);
-      const prDept =
-        prDoc.department ||
-        (prDoc.category === "PRODUCTION"
-          ? "PRODUCTION"
-          : prDoc.project_id === "GENERAL"
-            ? userRole
-            : "ENGINEERING");
-
-      const wfResult = recordWorkflowStepApproval({
-        documentType: "Purchase Request",
-        documentId: pr_id,
-        documentNumber: prDoc.pr_number || pr_id,
-        documentTitle: prDoc.title || prDoc.remarks || `PR ${prDoc.pr_number}`,
-        department: prDept,
-        amount: prAmount,
-        user: {
-          username,
-          name: (req as any).user?.name || username,
-          role: userRole,
-          level: userLevel,
-        },
-        executiveFastTrackAllSteps: true,
-      });
-
-      if (!wfResult.ok) {
-        return res.status(403).json({
-          error: wfResult.error,
-        });
-      }
-
-      const docSignature =
-        authorized_doc ||
-        `Authorized by ${username} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
-
-      if (wfResult.isFinalStep) {
-        db.prepare(
-          `UPDATE purchase_requests
-           SET status = 'AUTHORIZED',
-               revision_note = NULL,
-               authorized_at = CURRENT_TIMESTAMP,
-               authorized_doc = ?,
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = 'COMPLETED'
-           WHERE id = ?`,
-        ).run(
-          docSignature,
-          wfResult.approval.required_roles.length,
-          wfResult.approval.required_roles.length,
-          pr_id,
-        );
-        if (prDoc.general_request_id) {
-          db.prepare(
-            `UPDATE general_requests
-             SET status = 'PR_GENERATED',
-                 approved_by = ?,
-                 approved_at = CURRENT_TIMESTAMP,
-                 authorized_doc = ?,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?`,
-          ).run(username, docSignature, prDoc.general_request_id);
+      const { wfResult, docSignature } = db.transaction(() => {
+        // Sync live SSOT prices onto pr_items before authorization calculation
+        let syncedTotalCost = 0;
+        for (const li of prLineItems) {
+          const ssot = resolveSsotPriceFromDb(li.item_id, li.preferred_supplier_id, li.qty);
+          db.prepare("UPDATE pr_items SET unit_price = ? WHERE id = ?").run(ssot.unit_price, li.id);
+          syncedTotalCost += Number(li.qty || 0) * ssot.unit_price;
+        }
+        if (syncedTotalCost > 0) {
+          db.prepare("UPDATE purchase_requests SET total_estimated_cost = ? WHERE id = ?").run(
+            Math.round(syncedTotalCost),
+            pr_id,
+          );
         }
 
-        // Propagate Authorization back to linked Procurement Wave Plan
-        try {
-          const linkedPlans = db
-            .prepare(
-              `SELECT id FROM procurement_plans
-               WHERE status != 'ARCHIVED'
-                 AND (
-                   master_pr_id = ?
-                   OR id IN (SELECT plan_id FROM pr_items WHERE pr_id = ? AND plan_id IS NOT NULL)
-                   OR id IN (SELECT plan_id FROM procurement_plan_waves WHERE generated_pr_id = ?)
-                 )`,
-            )
-            .all(pr_id, pr_id, pr_id) as { id: string }[];
+        const prAmount = Number(syncedTotalCost || prDoc.total_estimated_cost || 0);
+        const prDept =
+          prDoc.department ||
+          (prDoc.category === "PRODUCTION"
+            ? "PRODUCTION"
+            : prDoc.project_id === "GENERAL"
+              ? userRole
+              : "ENGINEERING");
 
-          for (const lp of linkedPlans) {
+        const wfResult = recordWorkflowStepApproval({
+          expectedStep: req.body.expected_step ?? 0,
+          documentType: "Purchase Request",
+          documentId: pr_id,
+          documentNumber: prDoc.pr_number || pr_id,
+          documentTitle: prDoc.title || prDoc.remarks || `PR ${prDoc.pr_number}`,
+          department: prDept,
+          amount: prAmount,
+          user: {
+            username,
+            name: (req as any).user?.name || username,
+            role: userRole,
+            level: userLevel,
+          },
+          executiveFastTrackAllSteps: true,
+        });
+
+        if (!wfResult.ok) throw Object.assign(new Error(wfResult.error), { approvalStatus: wfResult.conflict ? 409 : 403 });
+
+        const docSignature =
+          `Authorized by ${username} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
+
+        if (wfResult.isFinalStep) {
+          db.prepare(
+            `UPDATE purchase_requests
+             SET status = 'AUTHORIZED',
+                 revision_note = NULL,
+                 authorized_at = CURRENT_TIMESTAMP,
+                 authorized_doc = ?,
+                 workflow_step_index = ?,
+                 workflow_total_steps = ?,
+                 workflow_current_role = 'COMPLETED'
+             WHERE id = ?`,
+          ).run(
+            docSignature,
+            wfResult.approval.required_roles.length,
+            wfResult.approval.required_roles.length,
+            pr_id,
+          );
+          if (prDoc.general_request_id) {
             db.prepare(
-              `UPDATE procurement_plans
-               SET status = 'PR_AUTHORIZED',
-                   revision_note = NULL,
+              `UPDATE general_requests
+               SET status = 'PR_GENERATED',
+                   approved_by = ?,
+                   approved_at = CURRENT_TIMESTAMP,
+                   authorized_doc = ?,
                    updated_at = CURRENT_TIMESTAMP
                WHERE id = ?`,
-            ).run(lp.id);
-
-            db.prepare(
-              `UPDATE procurement_plan_waves
-               SET status = CASE
-                 WHEN status IN ('PO_DRAFTED', 'PO_ISSUED', 'GRN_PARTIAL', 'GRN_RECEIVED') THEN status
-                 ELSE 'PR_AUTHORIZED'
-               END
-               WHERE plan_id = ?`,
-            ).run(lp.id);
+            ).run(username, docSignature, prDoc.general_request_id);
           }
-        } catch (planAuthErr) {
-          console.warn("Could not propagate PR authorization to procurement_plans:", planAuthErr);
+
+          // Propagate Authorization back to linked Procurement Wave Plan
+          try {
+            const linkedPlans = db
+              .prepare(
+                `SELECT id FROM procurement_plans
+                 WHERE status != 'ARCHIVED'
+                   AND (
+                     master_pr_id = ?
+                     OR id IN (SELECT plan_id FROM pr_items WHERE pr_id = ? AND plan_id IS NOT NULL)
+                     OR id IN (SELECT plan_id FROM procurement_plan_waves WHERE generated_pr_id = ?)
+                   )`,
+              )
+              .all(pr_id, pr_id, pr_id) as { id: string }[];
+
+            for (const lp of linkedPlans) {
+              db.prepare(
+                `UPDATE procurement_plans
+                 SET status = 'PR_AUTHORIZED',
+                     revision_note = NULL,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+              ).run(lp.id);
+
+              db.prepare(
+                `UPDATE procurement_plan_waves
+                 SET status = CASE
+                   WHEN status IN ('PO_DRAFTED', 'PO_ISSUED', 'GRN_PARTIAL', 'GRN_RECEIVED') THEN status
+                   ELSE 'PR_AUTHORIZED'
+                 END
+                 WHERE plan_id = ?`,
+              ).run(lp.id);
+            }
+          } catch (planAuthErr) {
+            console.warn("Could not propagate PR authorization to procurement_plans:", planAuthErr);
+          }
+
+          syncProcurementTaskGantt(pr_id);
+        } else {
+          db.prepare(
+            `UPDATE purchase_requests
+             SET workflow_step_index = ?,
+                 workflow_total_steps = ?,
+                 workflow_current_role = ?,
+                 step_started_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+          ).run(
+            wfResult.approval.current_step_index,
+            wfResult.approval.required_roles.length,
+            wfResult.nextStepRole,
+            pr_id,
+          );
         }
-
-        syncProcurementTaskGantt(pr_id);
-      } else {
-        db.prepare(
-          `UPDATE purchase_requests
-           SET workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = ?,
-               step_started_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-        ).run(
-          wfResult.approval.current_step_index,
-          wfResult.approval.required_roles.length,
-          wfResult.nextStepRole,
-          pr_id,
-        );
-      }
-
+        return { wfResult, docSignature };
+      }).immediate();
       logAudit(
         req.headers["x-user-email"] as string,
         wfResult.isFinalStep ? "AUTHORIZE_PR" : "AUTHORIZE_PR_STEP",
@@ -1572,6 +1573,9 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           : `Stage [${wfResult.completedStepRole}] approved. Awaiting next authorization stage: [${wfResult.nextStepRole}].`,
       });
     } catch (error) {
+      if (error instanceof Error && "approvalStatus" in error) {
+        return res.status(Number(error.approvalStatus)).json({ error: error.message });
+      }
       console.error(error);
       res.status(500).json({ error: "Failed to authorize PR" });
     }

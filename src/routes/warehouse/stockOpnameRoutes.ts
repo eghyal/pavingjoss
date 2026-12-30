@@ -44,6 +44,15 @@ export const stockOpnameRouter = Router();
       COALESCE(NULLIF(inv.physical_qty, 0), COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0)) as erp_physical_qty`;
     class StockChangedError extends Error {}
 
+    // Called under BEGIN IMMEDIATE, before any stock, ledger or revision writes.
+    function checkSnapshot(session: { id: string; status: string; updated_at: string }, expected?: string) {
+      if ((expected !== undefined && expected !== session.updated_at) ||
+          !db.prepare("SELECT 1 FROM sto_sessions WHERE id = ? AND status = ? AND updated_at IS ?")
+            .get(session.id, session.status, session.updated_at)) {
+        throw new StockChangedError("This opname has changed. Review the latest version before continuing.");
+      }
+    }
+
     function stockSnapshotType(item: { item_type?: string; item_code?: string }) {
       switch (stockCategory(item)) {
         case "FG": return "FINISHED";
@@ -256,10 +265,15 @@ export const stockOpnameRouter = Router();
           const rawSessions = db
             .prepare(`
               SELECT * FROM sto_sessions
-              ORDER BY created_at DESC
-              LIMIT 100
+              WHERE status != 'AUTHORIZED' OR id IN (
+                SELECT id FROM sto_sessions WHERE status = 'AUTHORIZED'
+                  AND (? = '' OR period_key = ? OR substr(opname_date, 1, 7) = ?)
+                ORDER BY created_at DESC, id DESC LIMIT 100
+              )
+              ORDER BY status = 'AUTHORIZED', CASE WHEN status != 'AUTHORIZED' THEN created_at END,
+                       created_at DESC, id
             `)
-            .all() as any[];
+            .all(requestedPeriod, periodKey, periodKey) as any[];
 
           const itemsStmt = db.prepare(
             "SELECT * FROM sto_session_items WHERE sto_id = ? ORDER BY line_type ASC, item_code ASC",
@@ -293,7 +307,7 @@ export const stockOpnameRouter = Router();
               )
             : allSessions;
 
-          const activeSession = periodSessions[0] || allSessions[0] || null;
+          const activeSession = periodSessions[0] || null;
           const allPendingSessions = allSessions.filter(
             (s) => s.canonical_status === "PENDING_FINANCE" || s.canonical_status === "DRAFTED",
           );
@@ -495,6 +509,7 @@ export const stockOpnameRouter = Router();
 
           db.transaction(() => {
             if (existingSession) {
+              checkSnapshot(existingSession, req.body.expected_updated_at);
               db.prepare(`
                 UPDATE sto_sessions
                 SET period_key = ?,
@@ -515,7 +530,7 @@ export const stockOpnameRouter = Router();
                     spv_authorized_at = NULL,
                     rejection_reason = NULL,
                     revision_note = NULL,
-                    updated_at = CURRENT_TIMESTAMP
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
               `).run(
                 derivedPeriodKey,
@@ -591,7 +606,7 @@ export const stockOpnameRouter = Router();
                 r.notes || null,
               );
             }
-          })();
+          }).immediate();
 
           logAudit(
             userEmail,
@@ -612,6 +627,7 @@ export const stockOpnameRouter = Router();
             net_variance_value: netVarianceValue,
           });
         } catch (err: any) {
+          if (err instanceof StockChangedError) return res.status(409).json({ error: err.message });
           console.error("POST /api/inventory/sto error:", err);
           res.status(500).json({ error: err?.message || "Failed to submit Stock Opname form" });
         }
@@ -655,8 +671,8 @@ export const stockOpnameRouter = Router();
           }
 
           const canonical = normalizeStoStatus(session.status);
-          if (canonical !== "DRAFTED" && canonical !== "REVISION") {
-            return res.status(400).json({
+          if (canonical !== "DRAFTED") {
+            return res.status(409).json({
               error: `Cannot perform Stage 1 SPV authorization on ${session.sto_number} in status '${session.status}'.`,
             });
           }
@@ -678,6 +694,7 @@ export const stockOpnameRouter = Router();
           const targetPeriod = session.period_key || String(session.opname_date || nowIso).slice(0, 7);
 
           db.transaction(() => {
+            checkSnapshot(session, req.body.expected_updated_at);
             db.prepare(`
               UPDATE sto_sessions
               SET status = 'PENDING_FINANCE',
@@ -690,7 +707,7 @@ export const stockOpnameRouter = Router();
                   submitted_at = ?,
                   rejection_reason = NULL,
                   revision_note = NULL,
-                  updated_at = CURRENT_TIMESTAMP
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE id = ?
             `).run(userEmail, nowIso, authDoc, userEmail, nowIso, userEmail, nowIso, session.id);
 
@@ -702,7 +719,7 @@ export const stockOpnameRouter = Router();
                   submitted_by = ?,
                   submitted_at = ?,
                   rejection_reason = NULL,
-                  updated_at = CURRENT_TIMESTAMP
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE period_key = ? AND item_code = 'REQ_STOCK_OPNAME_BA' AND status != 'VERIFIED'
             `).run(
               JSON.stringify({
@@ -719,7 +736,7 @@ export const stockOpnameRouter = Router();
               nowIso,
               targetPeriod,
             );
-          })();
+          }).immediate();
 
           logAudit(
             userEmail,
@@ -738,6 +755,7 @@ export const stockOpnameRouter = Router();
             spv_authorized_at: nowIso,
           });
         } catch (err: any) {
+          if (err instanceof StockChangedError) return res.status(409).json({ error: err.message });
           console.error("POST /api/inventory/sto/:id/authorize-spv error:", err);
           res.status(500).json({ error: err?.message || "Failed to authorize Stock Opname" });
         }
@@ -775,11 +793,17 @@ export const stockOpnameRouter = Router();
           }
 
           if (session.status === "AUTHORIZED") {
-            return res.status(400).json({
+            return res.status(409).json({
               error: `Stock Opname ${session.sto_number} is already authorized and posted to General Ledger.`,
             });
           }
 
+          if (!isValidDailyAuthKey(userEmail, req.body?.pin)) {
+            return res.status(400).json({ error: "Invalid Daily Authorization PIN." });
+          }
+          if (normalizeStoStatus(session.status) === "REVISION") {
+            return res.status(409).json({ error: "Opname already returned for revision." });
+          }
           const cleanNote = String(
             req.body?.revision_note ||
               req.body?.rejection_reason ||
@@ -789,6 +813,7 @@ export const stockOpnameRouter = Router();
           const nowIso = new Date().toISOString();
 
           db.transaction(() => {
+            checkSnapshot(session, req.body.expected_updated_at);
             db.prepare(`
               UPDATE sto_sessions
               SET status = 'REVISION',
@@ -801,10 +826,10 @@ export const stockOpnameRouter = Router();
                   warehouse_authorized_doc = NULL,
                   spv_authorized_by = NULL,
                   spv_authorized_at = NULL,
-                  updated_at = CURRENT_TIMESTAMP
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE id = ? AND status != 'AUTHORIZED'
             `).run(cleanNote, cleanNote, userEmail, nowIso, session.id);
-          })();
+          }).immediate();
 
           logAudit(
             userEmail,
@@ -824,6 +849,7 @@ export const stockOpnameRouter = Router();
             revised_at: nowIso,
           });
         } catch (err: any) {
+          if (err instanceof StockChangedError) return res.status(409).json({ error: err.message });
           console.error("POST /api/inventory/sto/:id/revise error:", err);
           res.status(500).json({ error: err?.message || "Failed to return Stock Opname for revision" });
         }
@@ -839,9 +865,10 @@ export const stockOpnameRouter = Router();
           const authReq = req as AuthenticatedRequest;
           const roleUpper = String(authReq.userRole || "").toUpperCase();
           const levelUpper = String(authReq.userLevel || "STAFF").toUpperCase();
-          const isExecOverride =
-            ["FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN", "SUPER_ADMIN"].includes(roleUpper) ||
-            levelUpper === "SUPER_ADMIN";
+          const isExecOverride = EXECUTIVE_ROLES.includes(roleUpper) || levelUpper === "SUPER_ADMIN";
+          if (!isExecOverride && !["SUPERVISOR", "MANAGER"].includes(levelUpper)) {
+            return res.status(403).json({ error: "Finance Supervisor or Manager approval required." });
+          }
 
           const { action = "AUTHORIZE", pin, rejection_reason, revision_note } = req.body;
           const userEmail = getActor(req);
@@ -857,7 +884,7 @@ export const stockOpnameRouter = Router();
             return res.status(404).json({ error: "Stock Opname document not found." });
           }
           if (session.status === "AUTHORIZED") {
-            return res.status(400).json({
+            return res.status(409).json({
               error: `Stock Opname ${session.sto_number} is already authorized.`,
             });
           }
@@ -865,11 +892,21 @@ export const stockOpnameRouter = Router();
           const canonical = normalizeStoStatus(session.status);
           const nowIso = new Date().toISOString();
 
+          if (!["AUTHORIZE", "REJECT", "REVISE"].includes(String(action).toUpperCase())) {
+            return res.status(400).json({ error: "Unknown Stock Opname decision." });
+          }
+          if (canonical === "REVISION") {
+            return res.status(409).json({ error: "Waiting for a revised submission." });
+          }
           if (String(action).toUpperCase() === "REJECT" || String(action).toUpperCase() === "REVISE") {
+            if (canonical !== "PENDING_FINANCE") {
+              return res.status(409).json({ error: "This opname is no longer awaiting Finance." });
+            }
             const cleanReason = String(
               revision_note || rejection_reason || "Returned by Finance for physical recount.",
             ).trim();
             db.transaction(() => {
+              checkSnapshot(session, req.body.expected_updated_at);
               db.prepare(`
                 UPDATE sto_sessions
                 SET status = 'REVISION',
@@ -877,10 +914,13 @@ export const stockOpnameRouter = Router();
                     revision_note = ?,
                     revised_by = ?,
                     revised_at = ?,
-                    updated_at = CURRENT_TIMESTAMP
+                    spv_authorized_by = NULL, spv_authorized_at = NULL,
+                    warehouse_authorized_by = NULL, warehouse_authorized_at = NULL,
+                    warehouse_authorized_doc = NULL,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
               `).run(cleanReason, cleanReason, userEmail, nowIso, session.id);
-            })();
+            }).immediate();
 
             logAudit(
               userEmail,
@@ -894,7 +934,7 @@ export const stockOpnameRouter = Router();
           }
 
           if (canonical !== "PENDING_FINANCE" && !isExecOverride) {
-            return res.status(400).json({
+            return res.status(409).json({
               error: `Stock Opname ${session.sto_number} requires Stage 1 Warehouse SPV/Manager PIN approval before Finance authorization.`,
             });
           }
@@ -923,19 +963,18 @@ export const stockOpnameRouter = Router();
           const targetPeriod = session.period_key || String(session.opname_date || nowIso).slice(0, 7);
 
           db.transaction(() => {
+            checkSnapshot(session, req.body.expected_updated_at);
             const updSto = db.prepare(`
               UPDATE sto_sessions
               SET status = 'AUTHORIZED',
-                  spv_authorized_by = COALESCE(spv_authorized_by, warehouse_authorized_by, ?),
-                  spv_authorized_at = COALESCE(spv_authorized_at, warehouse_authorized_at, ?),
                   authorized_by = ?,
                   authorized_at = ?,
-                  updated_at = CURRENT_TIMESTAMP
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE id = ? AND status != 'AUTHORIZED'
-            `).run(userEmail, nowIso, userEmail, nowIso, session.id);
+            `).run(userEmail, nowIso, session.id);
 
             if (updSto.changes === 0) {
-              throw new Error("Stock Opname session was already authorized.");
+              throw new StockChangedError("Stock Opname session was already authorized.");
             }
 
             const currentBalance = db.prepare(`
@@ -1064,7 +1103,7 @@ export const stockOpnameRouter = Router();
                   verified_by = ?,
                   verified_at = ?,
                   rejection_reason = NULL,
-                  updated_at = CURRENT_TIMESTAMP
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               WHERE period_key = ? AND item_code = 'REQ_STOCK_OPNAME_BA'
             `).run(
               JSON.stringify({
@@ -1083,7 +1122,7 @@ export const stockOpnameRouter = Router();
               nowIso,
               targetPeriod,
             );
-          })();
+          }).immediate();
 
           cacheService.invalidateNamespace("items");
 

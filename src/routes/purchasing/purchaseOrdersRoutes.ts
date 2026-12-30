@@ -873,8 +873,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
       const { po_id, auth_doc_name, pin } = req.body;
 
       if (
-        pin !== undefined &&
-        !isValidDailyAuthKey(req.headers["x-user-email"] as string, pin)
+        !isValidDailyAuthKey((req as any).username, pin)
       ) {
         return res.status(400).json({ error: "Invalid Daily Authorization PIN" });
       }
@@ -883,6 +882,9 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         .prepare("SELECT * FROM purchase_orders WHERE id = ?")
         .get(po_id) as any;
       if (!po) return res.status(404).json({ error: "PO not found" });
+      if (po.archived || !["PENDING","DRAFTED"].includes(po.status)) {
+        return res.status(409).json({ error: "PO is no longer awaiting approval." });
+      }
 
       const poItems = db
         .prepare("SELECT id, item_id, qty FROM pr_items WHERE po_id = ?")
@@ -909,33 +911,29 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
 
       const poAmount = Number(po.grand_total || po.total_amount || 0);
 
-      const wfResult = recordWorkflowStepApproval({
-        documentType: "Purchase Order",
-        documentId: po_id,
-        documentNumber: po.po_number || po_id,
-        documentTitle: `PO Supplier: ${po.supplier_name || "Vendor"}`,
-        department: "PURCHASING",
-        amount: poAmount,
-        user: {
-          username,
-          name: (req as any).user?.name || username,
-          role: userRole,
-          level: userLevel,
-        },
-        executiveFastTrackAllSteps: true,
-      });
-
-      if (!wfResult.ok) {
-        return res.status(403).json({
-          error: wfResult.error,
+      const { wfResult, docSignature } = db.transaction(() => {
+        const wfResult = recordWorkflowStepApproval({
+          expectedStep: req.body.expected_step ?? 0,
+          documentType: "Purchase Order",
+          documentId: po_id,
+          documentNumber: po.po_number || po_id,
+          documentTitle: `PO Supplier: ${po.supplier_name || "Vendor"}`,
+          department: "PURCHASING",
+          amount: poAmount,
+          user: {
+            username,
+            name: (req as any).user?.name || username,
+            role: userRole,
+            level: userLevel,
+          },
+          executiveFastTrackAllSteps: true,
         });
-      }
 
-      const docSignature =
-        auth_doc_name ||
-        `Authorized by ${username} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
+        if (!wfResult.ok) throw Object.assign(new Error(wfResult.error), { approvalStatus: wfResult.conflict ? 409 : 403 });
 
-      const transaction = db.transaction(() => {
+        const docSignature =
+          `Authorized by ${username} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
+
         if (wfResult.isFinalStep) {
           db.prepare(
             `UPDATE purchase_orders
@@ -981,9 +979,8 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
             po_id,
           );
         }
-      });
-
-      transaction();
+        return { wfResult, docSignature };
+      }).immediate();
       reconcileWaveAndPlanLifecycleByPo(po_id);
       logAudit(
         req.headers["x-user-email"] as string,
@@ -1016,6 +1013,9 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
           : `Stage [${wfResult.completedStepRole}] approved. Awaiting next authorization stage: [${wfResult.nextStepRole}].`,
       });
     } catch (error) {
+      if (error instanceof Error && "approvalStatus" in error) {
+        return res.status(Number(error.approvalStatus)).json({ error: error.message });
+      }
       console.error(error);
       res.status(500).json({ error: "Failed to authorize PO" });
     }

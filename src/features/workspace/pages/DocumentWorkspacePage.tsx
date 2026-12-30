@@ -723,6 +723,7 @@ export function DocumentWorkspace() {
           method: "POST",
           body: JSON.stringify({
             pin: pin.trim(),
+            expected_updated_at: authorizeTargetDoc.updated_at,
             approval_note: approvalNoteInput.trim() || undefined,
           }),
         },

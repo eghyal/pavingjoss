@@ -889,43 +889,27 @@ try {
   console.error("[Database] Auto-initialize database error:", e);
 }
 
+function dailyPinHash(identifier: string | null | undefined) {
+  if (!identifier?.trim()) return null;
+  const rows = db.prepare(`
+    SELECT daily_auth_pin_hash FROM users
+    WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))
+      AND COALESCE(NULLIF(status, ''), 'ACTIVE') IN ('ACTIVE','APPROVED')
+    LIMIT 2
+  `).all(identifier) as { daily_auth_pin_hash: string | null }[];
+  return rows.length === 1 ? rows[0].daily_auth_pin_hash : null;
+}
+
 registerServerDailyPinHooks({
   verify: (identifier, pin) => {
-    const cleanPin = String(pin || "").trim();
-    if (!/^\d{6}$/.test(cleanPin) || !identifier) return false;
     try {
-      const cleanId = String(identifier).trim().toLowerCase();
-      const shortId = cleanId.includes("@") ? cleanId.split("@")[0] : cleanId;
-      const row = db
-        .prepare(
-          `SELECT daily_auth_pin_hash FROM users
-           WHERE LOWER(TRIM(username)) = ? OR LOWER(TRIM(username)) = ?
-           LIMIT 1`,
-        )
-        .get(cleanId, shortId) as { daily_auth_pin_hash?: string | null } | undefined;
-      if (!row || !row.daily_auth_pin_hash) return false;
-      return bcrypt.compareSync(cleanPin, row.daily_auth_pin_hash);
+      const hash = dailyPinHash(identifier);
+      return Boolean(hash && bcrypt.compareSync(String(pin).trim(), hash));
     } catch {
       return false;
     }
   },
-  hasPin: (identifier) => {
-    if (!identifier) return false;
-    try {
-      const cleanId = String(identifier).trim().toLowerCase();
-      const shortId = cleanId.includes("@") ? cleanId.split("@")[0] : cleanId;
-      const row = db
-        .prepare(
-          `SELECT daily_auth_pin_hash FROM users
-           WHERE LOWER(TRIM(username)) = ? OR LOWER(TRIM(username)) = ?
-           LIMIT 1`,
-        )
-        .get(cleanId, shortId) as { daily_auth_pin_hash?: string | null } | undefined;
-      return Boolean(row && row.daily_auth_pin_hash);
-    } catch {
-      return false;
-    }
-  },
+  hasPin: (identifier) => Boolean(dailyPinHash(identifier)),
 });
 
 export { db, safeExec, runPostTableMigrations };

@@ -110,20 +110,24 @@ export default function WorkflowSettings() {
     hasGodMode(user) ||
     ["FC", "DIRECTOR", "BOD", "ADMIN", "SUPERADMIN"].includes(user?.role || "");
 
+  const queueRequest = React.useRef(0);
+  const approvalPending = React.useRef(false);
   const fetchActiveQueue = useCallback(async () => {
+    const request = ++queueRequest.current;
     try {
       const res = await apiFetch(
         "/api/workflow/active-approvals",
         {},
         user?.username,
       );
+      if (request !== queueRequest.current) return;
       if (res.ok) {
         setActiveApprovals(res.data?.data || []);
-      }
+      } else showToast(res.error || "Could not refresh the approval queue.", "error");
     } catch (e) {
       console.error("Failed to fetch active workflow approvals:", e);
     }
-  }, [user?.username]);
+  }, [user?.username, showToast]);
 
   const fetchAudit = useCallback(async () => {
     try {
@@ -162,6 +166,12 @@ export default function WorkflowSettings() {
     fetchAudit();
   }, [fetchActiveQueue, fetchRules, fetchAudit]);
 
+  useEffect(() => {
+    if (activeTab !== "QUEUE") return;
+    window.addEventListener("focus", fetchActiveQueue);
+    return () => window.removeEventListener("focus", fetchActiveQueue);
+  }, [activeTab, fetchActiveQueue]);
+
   const handleRunSlaSweep = async () => {
     try {
       setEvaluatingSla(true);
@@ -189,20 +199,17 @@ export default function WorkflowSettings() {
 
   const handleConfirmStepApproval = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!approvalModal.item) return;
-
-    if (approvalModal.item.document_type === "Stamped Document") {
-      if (user && !user.has_daily_pin) {
-        setApprovalModal((prev) => ({ ...prev, isOpen: false }));
-        openMissingPinWarning("Stamped Document");
-        return;
-      }
-      if (!/^\d{6}$/.test(approvalModal.pin.trim())) {
-        showToast("Enter your 6-digit Daily Auth PIN to issue the Ed25519 QRSig seal.", "warning");
-        return;
-      }
+    if (!approvalModal.item || approvalPending.current) return;
+    if (!user?.has_daily_pin) {
+      setApprovalModal(prev => ({ ...prev, isOpen: false, pin: "" }));
+      openMissingPinWarning(approvalModal.item.document_type);
+      return;
     }
-
+    if (!/^\d{6}$/.test(approvalModal.pin)) {
+      showToast("Enter your 6-digit Daily Auth PIN.", "warning");
+      return;
+    }
+    approvalPending.current = true;
     try {
       setApprovalModal((prev) => ({ ...prev, submitting: true }));
       const res = await apiFetch(
@@ -211,6 +218,8 @@ export default function WorkflowSettings() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            approval_id: approvalModal.item.id,
+            expected_step: approvalModal.item.current_step_index,
             document_type: approvalModal.item.document_type,
             document_id: approvalModal.item.document_id,
             note: approvalModal.note.trim() || undefined,
@@ -238,11 +247,14 @@ export default function WorkflowSettings() {
         await fetchAudit();
       } else {
         showToast(res.error || "Failed to approve document step", "error");
-        setApprovalModal((prev) => ({ ...prev, submitting: false }));
+        setApprovalModal(prev => ({ ...prev, submitting: false, pin: "", isOpen: res.status !== 409 }));
+        if (res.status === 409) await Promise.all([fetchActiveQueue(), fetchAudit()]);
       }
     } catch (err) {
       showToast("Failed to process document approval", "error");
-      setApprovalModal((prev) => ({ ...prev, submitting: false }));
+      setApprovalModal(prev => ({ ...prev, submitting: false, pin: "" }));
+    } finally {
+      approvalPending.current = false;
     }
   };
 
@@ -532,8 +544,8 @@ export default function WorkflowSettings() {
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {(item.required_roles || []).map((role: string, idx: number) => {
-                              const isDone = idx < item.current_step_index;
-                              const isCurrent = idx === item.current_step_index;
+                              const isDone = item.approved_steps.some((step: {step_index: number}) => step.step_index === idx);
+                              const isCurrent = !isDone && (item.is_parallel || idx === item.current_step_index);
                               return (
                                 <React.Fragment key={`${item.id}-${role}-${idx}`}>
                                   <span
@@ -558,13 +570,11 @@ export default function WorkflowSettings() {
                               );
                             })}
                           </div>
-                          {item.approved_steps?.length > 0 && (
-                            <p className="text-[10px] text-emerald-700 mt-1 font-medium">
-                              Last approved by:{" "}
-                              {item.approved_steps[item.approved_steps.length - 1]?.approved_by_name} (
-                              {item.approved_steps[item.approved_steps.length - 1]?.required_role})
+                          {item.approved_steps?.map((step: {step_index: number; required_role: string; approved_by_username: string; approved_at: string}) => (
+                            <p key={step.step_index} className="mt-1 text-xs text-emerald-700" title={step.approved_at}>
+                              {step.required_role} · Approve by ‘{step.approved_by_username}’
                             </p>
-                          )}
+                          ))}
                         </TableCell>
 
                         <TableCell>
@@ -645,7 +655,7 @@ export default function WorkflowSettings() {
                                 }
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Approve Step ({item.current_step_role})</span>
+                                <span>Approve Step ({item.required_roles[item.review_step_index] || item.current_step_role})</span>
                               </Button>
                             ) : (
                               <span className="text-[11px] font-mono text-stone-400">
@@ -1068,7 +1078,8 @@ export default function WorkflowSettings() {
                       ).toLocaleString("en-US")}
                     </TableCell>
                     <TableCell className="font-bold text-stone-800 text-xs">
-                      {log.username}
+                      {log.action?.includes("APPROVED") || log.action === "STAMP_QRSIG_AUTHORIZE"
+                        ? `Approve by ‘${log.username}’` : log.username}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -1105,7 +1116,7 @@ export default function WorkflowSettings() {
       <Modal
         isOpen={approvalModal.isOpen && !!approvalModal.item}
         onClose={() =>
-          setApprovalModal((prev) => ({ ...prev, isOpen: false }))
+          setApprovalModal(prev => prev.submitting ? prev : { ...prev, isOpen: false, pin: "" })
         }
         title="Authorize Document Step"
         description={
@@ -1122,7 +1133,7 @@ export default function WorkflowSettings() {
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  setApprovalModal((prev) => ({ ...prev, isOpen: false }))
+                  setApprovalModal(prev => prev.submitting ? prev : { ...prev, isOpen: false, pin: "" })
                 }
               >
                 Cancel
@@ -1152,8 +1163,8 @@ export default function WorkflowSettings() {
               <div className="flex justify-between">
                 <span className="text-stone-500">Current Stage:</span>
                 <span className="font-mono font-bold text-stone-900 tabular-nums">
-                  Tier {approvalModal.item.current_step_index + 1} (
-                  {approvalModal.item.current_step_role})
+                  Tier {approvalModal.item.review_step_index + 1} (
+                  {approvalModal.item.required_roles[approvalModal.item.review_step_index]})
                 </span>
               </div>
               <div className="flex justify-between">
@@ -1187,17 +1198,17 @@ export default function WorkflowSettings() {
               label={
                 approvalModal.item.document_type === "Stamped Document"
                   ? "6-Digit Daily Authorization PIN (Required for Ed25519 QRSig)"
-                  : "6-Digit Daily Authorization PIN (Optional)"
+                  : "6-Digit Daily Authorization PIN"
               }
               type="password"
               inputMode="numeric"
               maxLength={6}
-              required={approvalModal.item.document_type === "Stamped Document"}
+              required
               icon={<KeyRound className="w-3.5 h-3.5 text-stone-400" />}
               placeholder={
                 approvalModal.item.document_type === "Stamped Document"
                   ? "Enter 6-digit PIN to activate color stamp & QRSig"
-                  : "Enter 6-digit Daily Auth Key if required"
+                  : "Enter your 6-digit PIN"
               }
               value={approvalModal.pin}
               onChange={(e) =>
@@ -1218,7 +1229,7 @@ export default function WorkflowSettings() {
                   variant="secondary"
                   onClick={() => {
                     const id = approvalModal.item?.document_id;
-                    setApprovalModal((prev) => ({ ...prev, isOpen: false }));
+                    setApprovalModal(prev => prev.submitting ? prev : { ...prev, isOpen: false, pin: "" });
                     if (id) navigate(`/stamp-it?docId=${encodeURIComponent(id)}`);
                   }}
                 >

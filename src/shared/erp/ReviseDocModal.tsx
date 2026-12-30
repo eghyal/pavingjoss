@@ -54,9 +54,10 @@ export function ReviseDocModal({
     }
   }, [isOpen, requirePin, user, docType, onClose, openMissingPinWarning]);
 
+  const pending = React.useRef(false);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!revisionNote.trim()) return;
+    if (!revisionNote.trim() || isSubmitting || pending.current) return;
     if (requirePin) {
       if (!hasDailyPin) {
         onClose();
@@ -64,10 +65,14 @@ export function ReviseDocModal({
         return;
       }
       if (!isSixDigitValid) return;
-      await onRevise(revisionNote, authPin);
-      return;
     }
-    await onRevise(revisionNote);
+    pending.current = true;
+    try {
+      await onRevise(revisionNote, requirePin ? authPin : undefined);
+    } finally {
+      pending.current = false;
+      setAuthPin("");
+    }
   };
 
   return (

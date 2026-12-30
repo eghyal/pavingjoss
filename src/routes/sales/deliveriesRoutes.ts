@@ -875,8 +875,11 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
         });
       }
       try {
-        const { file_url } = req.body;
         const username = getActor(req);
+        if (!isValidDailyAuthKey(username, req.body?.pin)) {
+          return res.status(400).json({ error: "Invalid Daily Authorization PIN." });
+        }
+        const file_url = req.body.file_url || `Digitally Authorized for Dispatch by ${username} (${userRole}) on ${new Date().toISOString()}`;
         const dn = db
           .prepare("SELECT * FROM delivery_notes WHERE id = ?")
           .get(req.params.id) as any;

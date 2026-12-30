@@ -12,6 +12,7 @@ import { signDocumentQrSig } from "../utils/qrSignature.ts";
 import {
   canUserAuthorizeWorkflowStep,
   ensureWorkflowApprovalRecord,
+  submitDocumentReview,
   normalizeWorkflowRoleToken,
 } from "../services/workflowService.ts";
 import { flattenStampedPdfBuffer, type StampPlacement } from "../services/stampPdfService.ts";
@@ -751,44 +752,50 @@ stampRouter.put("/api/stamps/documents/:id", requireAuth, async (req, res) => {
       }
     }
 
-    db.prepare(
-      `UPDATE stamped_documents
-       SET title = ?, stamp_type = ?, placements_json = ?, target_auth_role = ?, target_auth_dept = ?,
-           status = ?, final_pdf_asset_id = ?, workflow_current_role = ?, step_started_at = COALESCE(step_started_at, ?),
-           revision_note = CASE WHEN ? = 'PENDING_APPROVAL' THEN NULL ELSE revision_note END,
-           updated_at = ?
-       WHERE id = ?`,
-    ).run(
-      nextTitle,
-      effectiveStampType,
-      nextPlacements,
-      nextRole,
-      nextDept,
-      nextStatus,
-      nextFinalAssetId,
-      effectiveStampType === "AUTHORIZED" ? nextRole : nextStatus === "DRAFT" ? "DRAFT" : "COMPLETED",
-      nextStatus === "PENDING_APPROVAL" ? nowIso : null,
-      nextStatus,
-      nowIso,
-      existing.id,
-    );
+    const saved = db.transaction(() => {
+      const changed = db.prepare(
+        `UPDATE stamped_documents
+         SET title = ?, stamp_type = ?, placements_json = ?, target_auth_role = ?, target_auth_dept = ?,
+             status = ?, final_pdf_asset_id = ?, workflow_current_role = ?, step_started_at = ?,
+             revision_note = CASE WHEN ? = 'PENDING_APPROVAL' THEN NULL ELSE revision_note END,
+             updated_at = ?
+         WHERE id = ? AND updated_at IS ? AND status = ?`,
+      ).run(
+        nextTitle,
+        effectiveStampType,
+        nextPlacements,
+        nextRole,
+        nextDept,
+        nextStatus,
+        nextFinalAssetId,
+        effectiveStampType === "AUTHORIZED" ? nextRole : nextStatus === "DRAFT" ? "DRAFT" : "COMPLETED",
+        nextStatus === "PENDING_APPROVAL" ? nowIso : null,
+        nextStatus,
+        nowIso,
+        existing.id, existing.updated_at, existing.status,
+      );
+      if (!changed.changes) return false;
 
-    if (nextStatus === "PENDING_APPROVAL") {
-      ensureWorkflowApprovalRecord({
-        documentType: "Stamped Document",
-        documentId: existing.id,
-        documentNumber: existing.document_code,
-        documentTitle: nextTitle,
-        department: nextDept,
-        amount: 0,
-        createdAt: nowIso,
-        forcedRoles: [nextRole],
-      });
-    } else if (nextStatus === "DRAFT" && existing.status === "PENDING_APPROVAL") {
-      db.prepare(
-        `UPDATE workflow_approvals SET status = 'DRAFT', updated_at = ? WHERE document_type = 'Stamped Document' AND document_id = ?`,
-      ).run(nowIso, existing.id);
-    }
+      if (nextStatus === "PENDING_APPROVAL") {
+        submitDocumentReview({
+          documentType: "Stamped Document",
+          documentId: existing.id,
+          documentNumber: existing.document_code,
+          documentTitle: nextTitle,
+          department: nextDept,
+          amount: 0,
+          createdAt: nowIso,
+          forcedRoles: [nextRole],
+        });
+      } else if (nextStatus === "DRAFT" && existing.status === "PENDING_APPROVAL") {
+        db.prepare(
+          `UPDATE workflow_approvals SET status = 'DRAFT', updated_at = ? WHERE document_type = 'Stamped Document' AND document_id = ?`,
+        ).run(nowIso, existing.id);
+      }
+
+      return true;
+    }).immediate();
+    if (!saved) return res.status(409).json({ error: "Document changed. Refresh before editing." });
 
     if (existing.source_workspace_doc_id) {
       syncWorkspaceDocumentFromStamp({
@@ -940,7 +947,7 @@ export async function finalizeStampedDocumentWithQrSig(params: {
   if (doc.status !== "PENDING_APPROVAL") {
     return {
       ok: false,
-      statusCode: 400,
+      statusCode: 409,
       error: `Only PENDING_APPROVAL documents can be authorized (current: ${doc.status}).`,
     };
   }
@@ -999,14 +1006,16 @@ export async function finalizeStampedDocumentWithQrSig(params: {
     approvedAt: nowIso,
   });
 
-  const finalAssetId = saveBinaryToMediaAssets({
-    buffer: flattened.buffer,
-    filename: `${doc.document_code}_QRSIG_SIGNED.pdf`,
-    mimeType: "application/pdf",
-    prefix: "stamp_final_pdf",
-  });
-
-  db.transaction(() => {
+  const finalAssetId = db.transaction(() => {
+    // PDF rendering is asynchronous. Recheck under the write lock before saving the asset.
+    if (!db.prepare("SELECT 1 FROM stamped_documents WHERE id = ? AND status = 'PENDING_APPROVAL' AND updated_at IS ?")
+      .get(doc.id, doc.updated_at)) return null;
+    const finalAssetId = saveBinaryToMediaAssets({
+      buffer: flattened.buffer,
+      filename: `${doc.document_code}_QRSIG_SIGNED.pdf`,
+      mimeType: "application/pdf",
+      prefix: "stamp_final_pdf",
+    });
     db.prepare(
       `UPDATE stamped_documents
        SET status = 'APPROVED',
@@ -1081,7 +1090,11 @@ export async function finalizeStampedDocumentWithQrSig(params: {
         final_pdf_asset_id: finalAssetId,
       }),
     );
-  })();
+    return finalAssetId;
+  }).immediate();
+  if (!finalAssetId) {
+    return { ok: false, statusCode: 409, error: "Document changed while signing. Refresh the approval queue." };
+  }
 
   if (doc.source_workspace_doc_id) {
     syncWorkspaceDocumentFromStamp({

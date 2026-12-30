@@ -51,7 +51,7 @@ import {
   WarehouseStockTable,
   type WarehouseInventoryItem,
 } from "@/features/inventory/components/StockTable";
-import { isValidDailyAuthKey } from "@/utils/auth";
+import { isValidSixDigitPin } from "@/utils/auth";
 import { AuthorizeDocModal } from "@/shared/erp/AuthorizeDocModal";
 import { useErpReadProjection } from "@/hooks/useErpReadProjection";
 import { AddItemModal } from "@/features/inventory/components/AddItemModal";
@@ -604,21 +604,17 @@ export default function Warehouse() {
 
   const handleUploadDispatch = async (submittedPin: string) => {
     if (!selectedDn) return showToast("Select a delivery note first", "error");
-    if (!isValidDailyAuthKey(user?.username, submittedPin)) {
+    if (!isValidSixDigitPin(submittedPin)) {
       showToast("Validation Failed: Invalid Authorization PIN.", "error");
       return;
     }
     setIsUploadingDn(true);
     try {
-      const digitalSignature = `Digitally Authorized for Dispatch by ${
-        user?.name || user?.username
-      } (${user?.role}) on ${new Date().toISOString()}`;
-
       const res = await apiFetch(
         `/api/sales/deliveries/${selectedDn.id}/upload-dispatch`,
         {
           method: "POST",
-          body: JSON.stringify({ file_url: digitalSignature }),
+          body: JSON.stringify({ pin: submittedPin }),
         },
         user?.username
       );

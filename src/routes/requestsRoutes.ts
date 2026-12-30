@@ -1195,8 +1195,7 @@ generalRequestsRouter.post(
       const userLevel = (req as any).userLevel || "STAFF";
 
       if (
-        pin !== undefined &&
-        !isValidDailyAuthKey((req.headers["x-user-email"] as string) || actor, pin)
+        !isValidDailyAuthKey(actor, pin)
       ) {
         return res.status(400).json({ error: "Invalid 6-digit Daily Authorization PIN" });
       }
@@ -1206,115 +1205,120 @@ generalRequestsRouter.post(
         return res.status(404).json({ error: "General request not found" });
       }
 
-      if (["PR_GENERATED", "PO_ISSUED", "PO_AUTHORIZED", "COMPLETED"].includes(existing.status)) {
-        return res.status(400).json({ error: "Request is already authorized and in Procurement" });
+      if (existing.status !== "SUBMITTED") {
+        return res.status(409).json({ error: "Request is no longer awaiting approval." });
       }
 
-      const wfResult = recordWorkflowStepApproval({
-        documentType: "General Request",
-        documentId: id,
-        documentNumber: existing.request_code || id,
-        documentTitle: existing.title || existing.request_code,
-        department: existing.department || "ENGINEERING",
-        amount: Number(existing.estimated_total_cost) || 0,
-        user: {
-          username: actor,
-          name: (req as any).user?.name || actor,
-          role: userRole,
-          level: userLevel,
-        },
-        executiveFastTrackAllSteps: true,
-      });
-
-      if (!wfResult.ok) {
-        return res.status(403).json({ error: wfResult.error });
-      }
-
-      const docSignature =
-        authorized_doc ||
-        `Authorized by ${actor} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
-
-      if (wfResult.isFinalStep) {
-        db.prepare(`
-          UPDATE general_requests SET 
-            status = 'APPROVED',
-            approved_by = ?,
-            approved_at = CURRENT_TIMESTAMP,
-            authorized_doc = ?,
-            revision_note = NULL,
-            updated_at = CURRENT_TIMESTAMP,
-            workflow_step_index = ?,
-            workflow_total_steps = ?,
-            workflow_current_role = 'COMPLETED'
-          WHERE id = ?
-        `).run(
-          actor,
-          docSignature,
-          wfResult.approval.required_roles.length,
-          wfResult.approval.required_roles.length,
-          id,
-        );
-
-        // Immediately bridge into Procurement Queue (Net Shortage -> AUTHORIZED PR)
-        const prOutcome = issueAuthorizedPrForGeneralRequest(id, actor, docSignature);
-
-        logAudit(
-          actor,
-          "APPROVE_GENERAL_REQUEST_AND_ISSUE_PR",
-          "GENERAL_REQUEST",
-          id,
-          prOutcome.pr_number
-            ? `Final authorization [${wfResult.completedStepRole}] for ${existing.request_code}. Issued AUTHORIZED PR ${prOutcome.pr_number} (${prOutcome.shortage_items_count} net shortage item(s)) to Procurement Queue.`
-            : `Final authorization [${wfResult.completedStepRole}] for ${existing.request_code}. 100% of items available in Warehouse Free Stock (STOCK_READY).`,
-        );
-
-        return res.json({
-          success: true,
-          is_final_step: true,
-          completed_step: wfResult.completedStepRole,
-          next_step: null,
-          status: prOutcome.status,
-          pr_id: prOutcome.pr_id,
-          pr_number: prOutcome.pr_number,
-          shortage_items_count: prOutcome.shortage_items_count,
-          in_stock_items_count: prOutcome.in_stock_items_count,
-          message: prOutcome.pr_number
-            ? `Authorized! Purchase Request ${prOutcome.pr_number} (AUTHORIZED · ${prOutcome.shortage_items_count} net shortage item(s)) is now live in the Procurement Queue.`
-            : `Authorized! All ${prOutcome.in_stock_items_count} item(s) are 100% available in Warehouse Free Stock (No external PO required).`,
+      const decision = db.transaction(() => {
+        const wfResult = recordWorkflowStepApproval({
+          expectedStep: req.body.expected_step ?? 0,
+          documentType: "General Request",
+          documentId: id,
+          documentNumber: existing.request_code || id,
+          documentTitle: existing.title || existing.request_code,
+          department: existing.department || "ENGINEERING",
+          amount: Number(existing.estimated_total_cost) || 0,
+          user: {
+            username: actor,
+            name: (req as any).user?.name || actor,
+            role: userRole,
+            level: userLevel,
+          },
+          executiveFastTrackAllSteps: true,
         });
-      } else {
-        db.prepare(`
-          UPDATE general_requests SET 
-            workflow_step_index = ?,
-            workflow_total_steps = ?,
-            workflow_current_role = ?,
-            step_started_at = CURRENT_TIMESTAMP,
-            updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(
-          wfResult.approval.current_step_index,
-          wfResult.approval.required_roles.length,
-          wfResult.nextStepRole,
-          id,
-        );
 
-        logAudit(
-          actor,
-          "APPROVE_GENERAL_REQUEST_STEP",
-          "GENERAL_REQUEST",
-          id,
-          `Approved step [${wfResult.completedStepRole}] for general request ${existing.request_code} (${existing.title}). Next stage: [${wfResult.nextStepRole}]`,
-        );
+        if (!wfResult.ok) throw Object.assign(new Error(wfResult.error), { approvalStatus: wfResult.conflict ? 409 : 403 });
 
-        return res.json({
-          success: true,
-          is_final_step: false,
-          completed_step: wfResult.completedStepRole,
-          next_step: wfResult.nextStepRole,
-          message: `Stage [${wfResult.completedStepRole}] authorized. Awaiting next stage: [${wfResult.nextStepRole}].`,
-        });
-      }
+        const docSignature =
+          authorized_doc ||
+          `Authorized by ${actor} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
+
+        if (wfResult.isFinalStep) {
+          db.prepare(`
+            UPDATE general_requests SET 
+              status = 'APPROVED',
+              approved_by = ?,
+              approved_at = CURRENT_TIMESTAMP,
+              authorized_doc = ?,
+              revision_note = NULL,
+              updated_at = CURRENT_TIMESTAMP,
+              workflow_step_index = ?,
+              workflow_total_steps = ?,
+              workflow_current_role = 'COMPLETED'
+            WHERE id = ?
+          `).run(
+            actor,
+            docSignature,
+            wfResult.approval.required_roles.length,
+            wfResult.approval.required_roles.length,
+            id,
+          );
+
+          // Immediately bridge into Procurement Queue (Net Shortage -> AUTHORIZED PR)
+          const prOutcome = issueAuthorizedPrForGeneralRequest(id, actor, docSignature);
+
+          logAudit(
+            actor,
+            "APPROVE_GENERAL_REQUEST_AND_ISSUE_PR",
+            "GENERAL_REQUEST",
+            id,
+            prOutcome.pr_number
+              ? `Final authorization [${wfResult.completedStepRole}] for ${existing.request_code}. Issued AUTHORIZED PR ${prOutcome.pr_number} (${prOutcome.shortage_items_count} net shortage item(s)) to Procurement Queue.`
+              : `Final authorization [${wfResult.completedStepRole}] for ${existing.request_code}. 100% of items available in Warehouse Free Stock (STOCK_READY).`,
+          );
+
+          return {
+            success: true,
+            is_final_step: true,
+            completed_step: wfResult.completedStepRole,
+            next_step: null,
+            status: prOutcome.status,
+            pr_id: prOutcome.pr_id,
+            pr_number: prOutcome.pr_number,
+            shortage_items_count: prOutcome.shortage_items_count,
+            in_stock_items_count: prOutcome.in_stock_items_count,
+            message: prOutcome.pr_number
+              ? `Authorized! Purchase Request ${prOutcome.pr_number} (AUTHORIZED · ${prOutcome.shortage_items_count} net shortage item(s)) is now live in the Procurement Queue.`
+              : `Authorized! All ${prOutcome.in_stock_items_count} item(s) are 100% available in Warehouse Free Stock (No external PO required).`,
+          };
+        } else {
+          db.prepare(`
+            UPDATE general_requests SET 
+              workflow_step_index = ?,
+              workflow_total_steps = ?,
+              workflow_current_role = ?,
+              step_started_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(
+            wfResult.approval.current_step_index,
+            wfResult.approval.required_roles.length,
+            wfResult.nextStepRole,
+            id,
+          );
+
+          logAudit(
+            actor,
+            "APPROVE_GENERAL_REQUEST_STEP",
+            "GENERAL_REQUEST",
+            id,
+            `Approved step [${wfResult.completedStepRole}] for general request ${existing.request_code} (${existing.title}). Next stage: [${wfResult.nextStepRole}]`,
+          );
+
+          return {
+            success: true,
+            is_final_step: false,
+            completed_step: wfResult.completedStepRole,
+            next_step: wfResult.nextStepRole,
+            message: `Stage [${wfResult.completedStepRole}] authorized. Awaiting next stage: [${wfResult.nextStepRole}].`,
+          };
+        }
+      }).immediate();
+      return res.json(decision);
     } catch (err: any) {
+      if (err instanceof Error && "approvalStatus" in err) {
+        return res.status(Number(err.approvalStatus)).json({ error: err.message });
+      }
       console.error("Error approving general request:", err);
       res.status(500).json({ error: "Failed to approve request: " + err.message });
     }

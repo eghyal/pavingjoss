@@ -183,6 +183,8 @@ export const populateUserSession = (req: AuthenticatedRequest, res: Response, ne
             req.userRole = user.role;
             req.userLevel = user.level || "STAFF";
             req.userEmail = user.username;
+            // Legacy handlers must use the same identity as the authenticated session.
+            req.headers["x-user-email"] = user.username;
             return next();
           } else if (user && user.status !== "APPROVED") {
             return next();

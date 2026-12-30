@@ -1,16 +1,15 @@
+import { approveWorkspaceDocument } from "./documents/documentWorkflowExportRoutes.ts";
 import { Router } from "express";
 import db from "../db/database.ts";
 import { requireRole, requireMinimumLevel } from "../middleware/auth.ts";
 import { logAudit } from "../utils/audit.ts";
 import { isValidDailyAuthKey } from "../utils/auth.ts";
-import { syncProcurementTaskGantt } from "../utils/ganttHelpers.ts";
+import { approveQueuedDocument } from "../services/approvalQueue.ts";
 import {
   syncAndGetActiveWorkflowApprovals,
   evaluateAllWorkflowSlas,
-  recordWorkflowStepApproval,
 } from "../services/workflowService.ts";
 import { finalizeStampedDocumentWithQrSig } from "./stampRoutes.ts";
-import { findUnpricedRfqItems } from "../services/procurementPlanEngineService.ts";
 import crypto from "crypto";
 
 export const router = Router();
@@ -286,6 +285,13 @@ router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), asy
     const userLevel = (req as any).userLevel || (req as any).user?.level || "STAFF";
     const userName = (req as any).user?.name || username;
 
+    if (document_type === "Workspace Document" || document_type === "Stamped Document") {
+      const pending = db.prepare(`SELECT 1 FROM workflow_approvals
+        WHERE id = ? AND document_type = ? AND document_id = ? AND current_step_index = ? AND status = 'PENDING'`)
+        .get(req.body.approval_id ?? null, document_type, document_id, req.body.expected_step ?? null);
+      if (!pending) return res.status(409).json({ error: "Document changed. Refresh the queue." });
+      if (document_type === "Workspace Document") return approveWorkspaceDocument(req, res, document_id);
+    }
     if (document_type === "Stamped Document") {
       const cleanPin = typeof pin === "string" ? pin.trim() : "";
       if (!/^\d{6}$/.test(cleanPin)) {
@@ -321,233 +327,21 @@ router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), asy
       });
     }
 
-    if (pin && typeof pin === "string" && pin.trim() !== "") {
-      if (!isValidDailyAuthKey(username, pin.trim())) {
-        return res.status(400).json({ error: "Invalid 6-digit Daily Authorization PIN." });
-      }
+    if (!isValidDailyAuthKey(username, pin)) {
+      return res.status(400).json({ error: "Invalid 6-digit Daily Authorization PIN." });
     }
 
-    if (document_type === "Purchase Request") {
-      const prLineItems = db
-        .prepare("SELECT item_id, qty, preferred_supplier_id FROM pr_items WHERE pr_id = ?")
-        .all(document_id) as Array<{ item_id: string; qty: number; preferred_supplier_id?: string | null }>;
-      const unpricedPr = findUnpricedRfqItems(
-        prLineItems.map((li) => ({
-          item_id: li.item_id,
-          supplier_id: li.preferred_supplier_id,
-          qty: li.qty,
-        })),
-      );
-      if (unpricedPr.length > 0) {
-        return res.status(400).json({
-          error: `Approval PR diblokir (Status RFQ): ${unpricedPr.length} material (${unpricedPr.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing.`,
-          rfq_blocked: true,
-          rfq_items: unpricedPr.map((u) => ({
-            item_id: u.item_id,
-            item_code: u.item_code,
-            item_name: u.item_name,
-          })),
-        });
-      }
-    } else if (document_type === "Purchase Order") {
-      const poHeader = db
-        .prepare("SELECT supplier_id FROM purchase_orders WHERE id = ?")
-        .get(document_id) as { supplier_id?: string } | undefined;
-      const poLineItems = db
-        .prepare("SELECT item_id, qty FROM pr_items WHERE po_id = ?")
-        .all(document_id) as Array<{ item_id: string; qty: number }>;
-      const unpricedPo = findUnpricedRfqItems(
-        poLineItems.map((li) => ({
-          item_id: li.item_id,
-          supplier_id: poHeader?.supplier_id,
-          qty: li.qty,
-        })),
-      );
-      if (unpricedPo.length > 0) {
-        return res.status(400).json({
-          error: `Approval PO diblokir (Status RFQ): ${unpricedPo.length} material (${unpricedPo.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing.`,
-          rfq_blocked: true,
-          rfq_items: unpricedPo.map((u) => ({
-            item_id: u.item_id,
-            item_code: u.item_code,
-            item_name: u.item_name,
-          })),
-        });
-      }
+    const { approval_id, expected_step } = req.body;
+    if (!approval_id || !Number.isInteger(expected_step) || expected_step < 0) {
+      return res.status(409).json({ error: "Reload the queue to confirm the current approval stage." });
     }
 
-    const existingWfa = db
-      .prepare("SELECT * FROM workflow_approvals WHERE document_type = ? AND document_id = ?")
-      .get(document_type, document_id) as any;
-
-    const result = recordWorkflowStepApproval({
-      documentType: document_type,
-      documentId: document_id,
-      documentNumber: existingWfa?.document_number || document_id,
-      documentTitle: existingWfa?.document_title || document_id,
-      department: existingWfa?.department || "GENERAL",
-      amount: existingWfa?.amount || 0,
-      user: {
-        username,
-        name: userName,
-        role: userRole,
-        level: userLevel,
-      },
-      note,
-      executiveFastTrackAllSteps: Boolean(fast_track_all),
+    const decision = approveQueuedDocument({
+      document_type, document_id, approval_id, expected_step,
+      username, userName, userRole, userLevel, note, fast_track_all,
     });
-
-    if (!result.ok) {
-      return res.status(403).json({ error: result.error });
-    }
-
-    const signatureDoc = `Authorized by ${userName} (${userRole}/${userLevel}) on ${new Date().toISOString()}`;
-
-    // Update step progress or finalize underlying ERP document
-    if (document_type === "Purchase Request") {
-      if (result.isFinalStep) {
-        db.prepare(
-          `UPDATE purchase_requests
-           SET status = 'AUTHORIZED',
-               authorized_at = CURRENT_TIMESTAMP,
-               authorized_doc = ?,
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = 'COMPLETED'
-           WHERE id = ?`,
-        ).run(
-          signatureDoc,
-          result.approval.required_roles.length,
-          result.approval.required_roles.length,
-          document_id,
-        );
-        syncProcurementTaskGantt(document_id);
-      } else {
-        db.prepare(
-          `UPDATE purchase_requests
-           SET workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = ?,
-               step_started_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-        ).run(
-          result.approval.current_step_index,
-          result.approval.required_roles.length,
-          result.nextStepRole,
-          document_id,
-        );
-      }
-    } else if (document_type === "Purchase Order") {
-      if (result.isFinalStep) {
-        db.prepare(
-          `UPDATE purchase_orders
-           SET status = 'ISSUED',
-               authorized_at = CURRENT_TIMESTAMP,
-               auth_doc_name = ?,
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = 'COMPLETED'
-           WHERE id = ?`,
-        ).run(
-          signatureDoc,
-          result.approval.required_roles.length,
-          result.approval.required_roles.length,
-          document_id,
-        );
-      } else {
-        db.prepare(
-          `UPDATE purchase_orders
-           SET status = 'PENDING',
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = ?,
-               step_started_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-        ).run(
-          result.approval.current_step_index,
-          result.approval.required_roles.length,
-          result.nextStepRole,
-          document_id,
-        );
-      }
-    } else if (document_type === "Quotation") {
-      if (result.isFinalStep) {
-        db.prepare(
-          `UPDATE quotations
-           SET status = 'APPROVED',
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = 'COMPLETED'
-           WHERE id = ?`,
-        ).run(
-          result.approval.required_roles.length,
-          result.approval.required_roles.length,
-          document_id,
-        );
-      } else {
-        db.prepare(
-          `UPDATE quotations
-           SET workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = ?,
-               step_started_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-        ).run(
-          result.approval.current_step_index,
-          result.approval.required_roles.length,
-          result.nextStepRole,
-          document_id,
-        );
-      }
-    } else if (document_type === "General Request") {
-      if (result.isFinalStep) {
-        db.prepare(
-          `UPDATE general_requests
-           SET status = 'APPROVED',
-               approved_by = ?,
-               approved_at = CURRENT_TIMESTAMP,
-               updated_at = CURRENT_TIMESTAMP,
-               workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = 'COMPLETED'
-           WHERE id = ?`,
-        ).run(
-          username,
-          result.approval.required_roles.length,
-          result.approval.required_roles.length,
-          document_id,
-        );
-      } else {
-        db.prepare(
-          `UPDATE general_requests
-           SET workflow_step_index = ?,
-               workflow_total_steps = ?,
-               workflow_current_role = ?,
-               step_started_at = CURRENT_TIMESTAMP,
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = ?`,
-        ).run(
-          result.approval.current_step_index,
-          result.approval.required_roles.length,
-          result.nextStepRole,
-          document_id,
-        );
-      }
-    } else if (document_type === "Workspace Document") {
-      if (result.isFinalStep) {
-        const nowIso = new Date().toISOString();
-        db.prepare(
-          `UPDATE workspace_documents
-           SET status = 'APPROVED',
-               approved_by = ?,
-               approved_by_username = ?,
-               approved_by_role = ?,
-               approved_at = ?,
-               updated_at = ?
-           WHERE id = ?`,
-        ).run(userName, username, userRole, nowIso, nowIso, document_id);
-      }
-    }
+    if (decision.status !== undefined) return res.status(decision.status).json(decision.error);
+    const { result } = decision;
 
     logAudit(
       username,

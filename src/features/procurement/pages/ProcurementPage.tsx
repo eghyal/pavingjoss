@@ -440,6 +440,7 @@ export default function Procurement() {
   });
 
   // Pending Workspace Document Approvals for Purchasing Manager
+  const [workspaceApproval, setWorkspaceApproval] = useState<any>(null);
   const [pendingWorkspaceDocs, setPendingWorkspaceDocs] = useState<any[]>([]);
 
   const fetchPendingWorkspaceDocs = useCallback(async () => {
@@ -462,24 +463,30 @@ export default function Procurement() {
   }, [fetchPendingWorkspaceDocs]);
 
   const handleApproveWorkspaceDoc = useCallback(
-    async (docId: string) => {
+    async (pin: string) => {
+      if (!workspaceApproval) return;
+      setIsSubmitting(true);
       try {
         const res = await apiFetch(
-          `/api/workspace-documents/${docId}/approve`,
-          { method: "POST" },
+          `/api/workspace-documents/${encodeURIComponent(workspaceApproval.id)}/approve`,
+          { method: "POST", body: JSON.stringify({ pin, expected_updated_at: workspaceApproval.updated_at }) },
           user?.username
         );
         if (res.ok) {
+          setWorkspaceApproval(null);
           showToast("Workspace Document Approved.", "success");
           fetchPendingWorkspaceDocs();
         } else {
+          if (res.status === 409) { setWorkspaceApproval(null); fetchPendingWorkspaceDocs(); }
           showToast(res.error || "Failed to approve document", "error");
         }
       } catch {
         showToast("Error approving document", "error");
+      } finally {
+        setIsSubmitting(false);
       }
     },
-    [fetchPendingWorkspaceDocs, showToast, user?.username]
+    [workspaceApproval, fetchPendingWorkspaceDocs, showToast, user?.username]
   );
 
   const handleReviseWorkspaceDoc = useCallback(
@@ -886,7 +893,7 @@ export default function Procurement() {
     [showToast, user?.username]
   );
 
-  const handleAuthorizePo = async () => {
+  const handleAuthorizePo = async (pin: string) => {
     setIsSubmitting(true);
     try {
       const digitalSignature = `Digitally Authorized by ${
@@ -898,6 +905,8 @@ export default function Procurement() {
           method: "POST",
           body: JSON.stringify({
             po_id: selectedPoToAuth.id,
+            pin,
+            expected_step: selectedPoToAuth.workflow_step_index ?? 0,
             auth_doc_name: digitalSignature,
           }),
         },
@@ -906,10 +915,12 @@ export default function Procurement() {
       if (res.ok) {
         setShowAuthorizePoModal(false);
         fetchData();
-        showToast("PO digitally authorized successfully", "success");
+        showToast(res.data?.message || "PO digitally authorized successfully", "success");
+        if (res.data?.is_final_step === false) return;
         setSelectedDocForEmail(selectedPoToAuth);
         setShowEmailModal(true);
       } else {
+        if (res.status === 409) { setShowAuthorizePoModal(false); fetchData(); }
         showToast(res.error || "Failed to authorize PO", "error");
       }
     } catch (err) {
@@ -1401,7 +1412,7 @@ export default function Procurement() {
       <ProcurementTopBanners
         highVolumeProjectIndications={highVolumeProjectIndications}
         pendingWorkspaceDocs={pendingWorkspaceDocs}
-        onApproveWorkspaceDoc={handleApproveWorkspaceDoc}
+        onApproveWorkspaceDoc={id => setWorkspaceApproval(pendingWorkspaceDocs.find(doc => doc.id === id))}
         onReviseWorkspaceDoc={handleReviseWorkspaceDoc}
       />
 
@@ -1506,6 +1517,17 @@ export default function Procurement() {
         isOpen={showPrDetailsModal && selectedPrDetails !== null}
         onClose={() => setShowPrDetailsModal(false)}
         selectedPrDetails={selectedPrDetails}
+      />
+
+      <AuthorizeDocModal
+        isOpen={!!workspaceApproval}
+        onClose={() => setWorkspaceApproval(null)}
+        docType="Workspace Document"
+        docNumber={workspaceApproval?.document_code || ""}
+        docId={workspaceApproval?.id}
+        projectName={workspaceApproval?.title}
+        isSubmitting={isSubmitting}
+        onAuthorize={handleApproveWorkspaceDoc}
       />
 
       {/* Authorize PO Modal */}

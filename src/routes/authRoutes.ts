@@ -313,10 +313,12 @@ router.put(["/api/auth/daily-pin", "/daily-pin"], requireAuth, async (req, res) 
     }
 
     const pinHash = await bcrypt.hash(newPin, 10);
-    db.prepare("UPDATE users SET daily_auth_pin_hash = ? WHERE id = ?").run(
-      pinHash,
-      userId,
-    );
+    const change = db.prepare(
+      "UPDATE users SET daily_auth_pin_hash = ? WHERE id = ? AND daily_auth_pin_hash IS ? AND password IS ?",
+    ).run(pinHash, userId, existing.daily_auth_pin_hash, existing.password);
+    if (change.changes !== 1) {
+      return res.status(409).json({ error: "Account credentials changed. Refresh your profile and try again." });
+    }
 
     logAudit(
       existing.username,

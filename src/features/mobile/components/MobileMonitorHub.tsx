@@ -585,6 +585,7 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = React.memo(({
           method: "POST",
           body: JSON.stringify({
             pr_id: pr.id,
+              expected_step: pr.workflow_step_index ?? 0,
             authorized_doc: digitalSignature,
             pin,
           }),
@@ -658,6 +659,7 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = React.memo(({
           method: "POST",
           body: JSON.stringify({
             po_id: po.id,
+            expected_step: po.workflow_step_index ?? 0,
             auth_doc_name: digitalSignature,
             pin,
           }),
@@ -728,7 +730,7 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = React.memo(({
         `/api/quotations/${quo.id}/authorize`,
         {
           method: "POST",
-          body: JSON.stringify({ pin }),
+          body: JSON.stringify({ pin, expected_step: quo.workflow_step_index ?? 0 }),
         },
         user.username,
       );

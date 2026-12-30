@@ -55,6 +55,8 @@ export function AuthorizeDocModal({
 }: AuthorizeDocModalProps) {
   const { user, openMissingPinWarning, openProfileModal } = useAuth();
   const { shareToForum } = useShare();
+  const formId = React.useId();
+  const pending = useRef(false);
   const [authPin, setAuthPin] = useState("");
   const pinInputRef = useRef<HTMLInputElement>(null);
   const hasDailyPin = Boolean(user?.has_daily_pin);
@@ -70,12 +72,16 @@ export function AuthorizeDocModal({
       openMissingPinWarning(docType);
       return;
     }
+  }, [isOpen, user, docType, onClose, openMissingPinWarning]);
+
+  useEffect(() => {
     setAuthPin("");
+    if (!isOpen || !hasDailyPin) return;
     const timer = setTimeout(() => {
       pinInputRef.current?.focus();
     }, 100);
     return () => clearTimeout(timer);
-  }, [isOpen, user, docType, onClose, openMissingPinWarning]);
+  }, [isOpen, hasDailyPin, docId, docNumber, docType]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +91,14 @@ export function AuthorizeDocModal({
       return;
     }
     if (!isSixDigitValid || isSubmitting || submitDisabled) return;
-    await onAuthorize(authPin);
+    if (pending.current) return;
+    pending.current = true;
+    try {
+      await onAuthorize(authPin);
+    } finally {
+      pending.current = false;
+      setAuthPin("");
+    }
   };
 
   const handleShareForAuth = () => {
@@ -160,7 +173,7 @@ export function AuthorizeDocModal({
             </Button>
             <Button
               type="submit"
-              form="authorize-doc-form"
+              form={formId}
               disabled={isSubmitting || !hasDailyPin || !isSixDigitValid || submitDisabled}
               className={cn("flex items-center gap-2", submitVariant)}
             >
@@ -177,7 +190,7 @@ export function AuthorizeDocModal({
         </div>
       }
     >
-      <form id="authorize-doc-form" onSubmit={handleSubmit} className="space-y-5">
+      <form id={formId} onSubmit={handleSubmit} className="space-y-5">
         {/* Document Info Card */}
         <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200/80 space-y-2">
           <div className="flex justify-between items-start">

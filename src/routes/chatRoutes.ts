@@ -4,7 +4,8 @@ import db from "../db/database.ts";
 import crypto from "crypto";
 import { isValidDailyAuthKey } from "../utils/auth.ts";
 import { logAudit } from "../utils/audit.ts";
-import { syncProcurementTaskGantt } from "../utils/ganttHelpers.ts";
+import { approveQueuedDocument } from "../services/approvalQueue.ts";
+import { syncAndGetActiveWorkflowApprovals } from "../services/workflowService.ts";
 import { calculateFinancialBreakdown } from "../services/financialCalculationService.ts";
 import { batchGetDeliveryNoteItemsWithPrices } from "./sales/helpers.ts";
 
@@ -1454,47 +1455,35 @@ chatRouter.post("/api/chat/erp-authorize", (req, res) => {
     let docLabel = String(id);
     let newStatus = "AUTHORIZED";
 
-    if (docType === "PR") {
-      const pr = db
-        .prepare("SELECT id, pr_number, status FROM purchase_requests WHERE id = ? OR pr_number = ?")
-        .get(id, id) as any;
-      if (!pr) return res.status(404).json({ error: "Purchase Requisition (PR) not found." });
-      docLabel = pr.pr_number || pr.id;
-      newStatus = "AUTHORIZED";
-      const sig = `Authorized via Chat by ${username} (${userRole}) on ${new Date().toISOString()}`;
-      db.prepare(
-        "UPDATE purchase_requests SET status = 'AUTHORIZED', authorized_at = CURRENT_TIMESTAMP, authorized_doc = ? WHERE id = ?",
-      ).run(sig, pr.id);
-      try {
-        syncProcurementTaskGantt(pr.id);
-      } catch {}
-      logAudit(username, "AUTHORIZE_PR", "PR", pr.id, `PR ${docLabel} authorized directly from Messages by ${username}`);
-    } else if (docType === "PO") {
-      const po = db
-        .prepare("SELECT id, po_number, status FROM purchase_orders WHERE id = ? OR po_number = ?")
-        .get(id, id) as any;
-      if (!po) return res.status(404).json({ error: "Purchase Order (PO) not found." });
-      docLabel = po.po_number || po.id;
-      newStatus = "ISSUED";
-      const sig = `Authorized via Chat by ${username} (${userRole}) on ${new Date().toISOString()}`;
-      db.prepare(
-        "UPDATE purchase_orders SET status = 'ISSUED', authorized_at = CURRENT_TIMESTAMP, auth_doc_name = ? WHERE id = ?",
-      ).run(sig, po.id);
-      logAudit(username, "AUTHORIZE_PO", "PO", po.id, `PO ${docLabel} authorized & issued directly from Messages by ${username}`);
-    } else if (docType === "QUOTATION") {
-      const q = db
-        .prepare("SELECT id, quotation_number, status FROM quotations WHERE id = ? OR quotation_number = ?")
-        .get(id, id) as any;
-      if (!q) return res.status(404).json({ error: "Quotation not found." });
-      docLabel = q.quotation_number || q.id;
-      newStatus = "APPROVED";
-      db.prepare("UPDATE quotations SET status = 'APPROVED' WHERE id = ?").run(q.id);
-      logAudit(username, "APPROVE_QUOTATION", "QUOTATION", q.id, `Quotation ${docLabel} approved via Messages by ${username}`);
+    const queueType = new Map([
+      ["PR", "Purchase Request"], ["PO", "Purchase Order"], ["QUOTATION", "Quotation"],
+    ]).get(docType);
+    if (queueType) {
+      const doc = syncAndGetActiveWorkflowApprovals().find(row =>
+        row.document_type === queueType && (row.document_id === id || row.document_number === id));
+      if (!doc || doc.current_step_index !== 0) {
+        return res.status(409).json({ error: "Document already processed. Review the current stage in Workflow." });
+      }
+      const decision = approveQueuedDocument({
+        document_type: queueType, document_id: doc.document_id,
+        approval_id: doc.id, expected_step: 0,
+        username, userName: userRow?.name || username, userRole, userLevel,
+        note: "Approved via Messages",
+      });
+      if (decision.status !== undefined) return res.status(decision.status).json(decision.error);
+      docLabel = doc.document_number;
+      newStatus = decision.result.isFinalStep
+        ? docType === "PR" ? "AUTHORIZED" : docType === "PO" ? "ISSUED" : "APPROVED"
+        : "Awaiting " + decision.result.nextStepRole;
+      logAudit(username, "APPROVE_CHAT_STEP", docType, doc.document_id, docLabel + " · " + newStatus);
     } else if (docType === "PROJECT" || docType === "NTP") {
       const p = db
         .prepare("SELECT id, ntp_number, spk_number, name, status FROM projects WHERE id = ? OR ntp_number = ? OR spk_number = ?")
         .get(id, id, id) as any;
       if (!p) return res.status(404).json({ error: "Project / NTP not found." });
+      if (["ACTIVE", "CANCELLED", "COMPLETED", "CLOSED"].includes(p.status)) {
+        return res.status(409).json({ error: "This project is no longer awaiting approval." });
+      }
       docLabel = p.id;
       newStatus = "ISSUED";
       db.prepare("UPDATE projects SET status = 'ACTIVE', ntp_number = ?, spk_number = ? WHERE id = ?").run(p.id, p.id, p.id);
@@ -1507,7 +1496,7 @@ chatRouter.post("/api/chat/erp-authorize", (req, res) => {
     // Post an automatic authorization confirmation message into the chat thread
     if (thread_id) {
       const confirmMsgId = "MSG-" + crypto.randomUUID();
-      const confirmText = `✅ *Digital e-Approval Confirmed*\nDocument **${docType} (${docLabel})** has been authorized by **${userRow?.name || username}** (${userRole} · ${isExec ? "EXEC" : userLevel}) → Status: **${newStatus}**.`;
+      const confirmText = `✅ *Digital e-Approval Confirmed*\nDocument **${docType} (${docLabel})** · Approve by **${username}** (${userRole} · ${isExec ? "EXEC" : userLevel}) → Status: **${newStatus}**.`;
       db.prepare(
         `INSERT INTO chat_messages (id, thread_id, sender_username, content) VALUES (?, ?, ?, ?)`,
       ).run(confirmMsgId, thread_id, username, confirmText);

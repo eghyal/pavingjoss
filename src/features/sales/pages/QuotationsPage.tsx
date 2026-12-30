@@ -232,7 +232,7 @@ export default function Quotations() {
   const handleAuthorize = async (pin: string, overrideReason?: string) => {
     setIsSubmitting(true);
     try {
-      const payload: Record<string, any> = { pin };
+      const payload: Record<string, any> = { pin, expected_step: selectedQuoToAuth.workflow_step_index ?? 0 };
       if (overrideReason && overrideReason.trim()) {
         payload.fc_bod_override = true;
         payload.override_pin = pin;
@@ -252,6 +252,10 @@ export default function Quotations() {
         setFcOverrideReason("");
         setAuthPin("");
         fetchQuotations();
+        if (res.data?.is_final_step === false) {
+          showToast(res.data.message, "success");
+          return;
+        }
         showToast(
           overrideReason
             ? "Quotation authorized via FC/BOD Executive Override"

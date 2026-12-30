@@ -781,6 +781,10 @@ export default function Forum({
           await fetchMessages(selectedThread.id, true);
         }
       } else {
+        if (res.status === 409) {
+          setAuthModalDoc(null);
+          await fetchErpReferences();
+        }
         showToast(res.error || "Failed to authorize document", "error");
       }
     } catch (err) {

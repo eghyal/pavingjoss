@@ -1,3 +1,4 @@
+import { ReviseDocModal } from "@/shared/erp/ReviseDocModal";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Zap,
@@ -165,6 +166,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
   const [isVoidingOpex, setIsVoidingOpex] = useState<boolean>(false);
 
   // STO Authorization
+  const [stoForRevision, setStoForRevision] = useState<any>(null);
   const [selectedStoForAuth, setSelectedStoForAuth] = useState<any>(null);
   const [isAuthorizingSto, setIsAuthorizingSto] = useState<boolean>(false);
   const [expandedStoId, setExpandedStoId] = useState<string | null>(null);
@@ -178,7 +180,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
     userLevel === "SUPER_ADMIN" ||
     (userRole === "FINANCE" && ["MANAGER", "SUPERVISOR"].includes(userLevel));
 
+  const latestLoad = React.useRef(0);
   const fetchHubData = useCallback(async () => {
+    const request = ++latestLoad.current;
     setIsLoading(true);
     try {
       const [opexRes, stoRes] = await Promise.all([
@@ -194,23 +198,29 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
         ),
       ]);
 
+      if (request !== latestLoad.current) return;
       if (opexRes.ok && opexRes.data) {
         setOpexData(opexRes.data);
       }
       if (stoRes.ok && stoRes.data) {
         setStoSessions(
-          Array.isArray(stoRes.data.sessions) ? stoRes.data.sessions : []
+          Array.isArray(stoRes.data.period_sessions) ? stoRes.data.period_sessions : []
         );
       }
     } catch (err) {
       console.error(err);
     } finally {
-      setIsLoading(false);
+      if (request === latestLoad.current) setIsLoading(false);
     }
   }, [periodKey, user?.username]);
 
   useEffect(() => {
     fetchHubData();
+    window.addEventListener("focus", fetchHubData);
+    return () => {
+      latestLoad.current++;
+      window.removeEventListener("focus", fetchHubData);
+    };
   }, [fetchHubData]);
 
   const openAuthModal = (item: any) => {
@@ -453,6 +463,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
           body: JSON.stringify({
             action: "AUTHORIZE",
             pin: submittedPin,
+            expected_updated_at: selectedStoForAuth.updated_at,
           }),
         },
         user?.username
@@ -466,6 +477,10 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
         fetchHubData();
         if (onRefreshAnalytics) onRefreshAnalytics();
       } else {
+        if (res.status === 409) {
+          setSelectedStoForAuth(null);
+          await fetchHubData();
+        }
         showToast(res.error || "Failed to authorize STO session", "error");
       }
     } catch (err) {
@@ -476,7 +491,10 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
     }
   };
 
-  const handleRejectSto = async (sto: any) => {
+  const handleRejectSto = async (note: string, pin?: string) => {
+    const sto = stoForRevision;
+    if (!sto || isAuthorizingSto) return;
+    setIsAuthorizingSto(true);
     try {
       const res = await apiFetch(
         `/api/inventory/sto/${encodeURIComponent(sto.id)}/authorize`,
@@ -484,19 +502,26 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
           method: "POST",
           body: JSON.stringify({
             action: "REJECT",
-            rejection_reason: "Please re-verify physical warehouse stock counts.",
+            rejection_reason: note, pin, expected_updated_at: sto.updated_at,
           }),
         },
         user?.username
       );
       if (res.ok) {
+        setStoForRevision(null);
         showToast(`STO ${sto.sto_number} returned to Warehouse`, "info");
         fetchHubData();
       } else {
+        if (res.status === 409) {
+          setStoForRevision(null);
+          await fetchHubData();
+        }
         showToast(res.error || "Failed to return STO session", "error");
       }
     } catch (err) {
-      console.error(err);
+      showToast("Could not return STO for revision.", "error");
+    } finally {
+      setIsAuthorizingSto(false);
     }
   };
 
@@ -1234,17 +1259,17 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                           {sto.sto_number}
                         </div>
                         <div className="text-[11px] text-stone-400 font-mono">
-                          by @{sto.counted_by || "warehouse"}
+                          by @{sto.created_by || "warehouse"}
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs text-stone-700 whitespace-nowrap">
                         {sto.period_key}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums text-xs font-semibold text-stone-900 whitespace-nowrap">
-                        {sto.total_skus_counted} SKUs
+                        {sto.total_sku_counted} SKUs
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums text-xs whitespace-nowrap">
-                        {Number(sto.discrepancy_count || 0) === 0 ? (
+                        {Number(sto.discrepancy_sku_count || 0) === 0 ? (
                           <Badge variant="success" size="sm">
                             0 Variance
                           </Badge>
@@ -1256,7 +1281,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                             }
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-xs cursor-pointer"
                           >
-                            <span>{sto.discrepancy_count} Variance</span>
+                            <span>{sto.discrepancy_sku_count} Variance</span>
                             {isExpanded ? (
                               <ChevronUp className="w-3 h-3" />
                             ) : (
@@ -1268,15 +1293,15 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                       <TableCell className="text-right font-mono tabular-nums text-xs font-bold whitespace-nowrap">
                         <span
                           className={cn(
-                            Number(sto.total_variance_value || 0) === 0
+                            Number(sto.net_variance_value || 0) === 0
                               ? "text-stone-700"
-                              : Number(sto.total_variance_value || 0) > 0
+                              : Number(sto.net_variance_value || 0) > 0
                                 ? "text-emerald-700"
                                 : "text-rose-600"
                           )}
                         >
-                          {Number(sto.total_variance_value || 0) > 0 ? "+" : ""}
-                          {formatIDR(sto.total_variance_value || 0)}
+                          {Number(sto.net_variance_value || 0) > 0 ? "+" : ""}
+                          {formatIDR(sto.net_variance_value || 0)}
                         </span>
                       </TableCell>
                       <TableCell className="text-center whitespace-nowrap">
@@ -1284,7 +1309,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                           variant={
                             sto.status === "AUTHORIZED"
                               ? "success"
-                              : sto.status === "SUBMITTED"
+                              : sto.canonical_status === "PENDING_FINANCE"
                                 ? "info"
                                 : sto.status === "REJECTED"
                                   ? "danger"
@@ -1292,11 +1317,14 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                           }
                           size="sm"
                         >
-                          {sto.status}
+                          {sto.canonical_status}
                         </Badge>
+                        {sto.spv_authorized_by && (
+                          <p className="mt-1 text-xs text-emerald-700">SPV · Approve by ‘{sto.spv_authorized_by}’</p>
+                        )}
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
-                        {sto.status === "SUBMITTED" && canAuthorizeFinance ? (
+                        {sto.canonical_status === "PENDING_FINANCE" && canAuthorizeFinance ? (
                           <div className="flex items-center justify-end gap-1.5">
                             <Button
                               size="xs"
@@ -1309,7 +1337,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                             <Button
                               size="icon-xs"
                               variant="danger_soft"
-                              onClick={() => handleRejectSto(sto)}
+                              onClick={() => setStoForRevision(sto)}
                               title="Return to Warehouse"
                             >
                               <XCircle className="w-3.5 h-3.5 text-rose-600" />
@@ -1318,7 +1346,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
                         ) : (
                           <span className="text-[11px] font-mono text-stone-400">
                             {sto.authorized_by
-                              ? `@${sto.authorized_by}`
+                              ? `Finance · Approve by ‘${sto.authorized_by}’`
                               : sto.status}
                           </span>
                         )}
@@ -1696,14 +1724,22 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
         )}
       </Modal>
 
-      {/* PIN Modal for STO Authorization */}
+      <ReviseDocModal
+        isOpen={!!stoForRevision}
+        onClose={() => setStoForRevision(null)}
+        docType="Stock Opname"
+        docNumber={stoForRevision?.sto_number || ""}
+        isSubmitting={isAuthorizingSto}
+        requirePin
+        onRevise={handleRejectSto}
+      />
       <AuthorizeDocModal
         isOpen={!!selectedStoForAuth}
         onClose={() => setSelectedStoForAuth(null)}
         docType="Authorize Stock Taking Opname (STO)"
         docNumber={selectedStoForAuth?.sto_number || ""}
-        amount={Math.abs(Number(selectedStoForAuth?.total_variance_value || 0))}
-        subtitle={`Adjust ${selectedStoForAuth?.discrepancy_count || 0} variance SKUs & post automatic GL inventory adjustment`}
+        amount={Math.abs(Number(selectedStoForAuth?.net_variance_value || 0))}
+        subtitle={`Adjust ${selectedStoForAuth?.discrepancy_sku_count || 0} variance SKUs & post automatic GL inventory adjustment`}
         isSubmitting={isAuthorizingSto}
         onAuthorize={handleAuthorizeSto}
       />

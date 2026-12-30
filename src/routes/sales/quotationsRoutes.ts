@@ -690,7 +690,7 @@ export function registerQuotationsRoutes(salesRouter: Router) {
 
         if (
           !pin ||
-          !isValidDailyAuthKey(req.headers["x-user-email"] as string, pin)
+          !isValidDailyAuthKey((req as any).username, pin)
         ) {
           return res.status(400).json({ error: "Invalid authorization PIN" });
         }
@@ -810,70 +810,71 @@ export function registerQuotationsRoutes(salesRouter: Router) {
         }
 
         const quoAmount = Number(quotation.grand_total || quotation.amount || 0);
-        const wfResult = recordWorkflowStepApproval({
-          documentType: "Quotation",
-          documentId: id,
-          documentNumber: quotation.quotation_number || id,
-          documentTitle: quotation.title || quotation.quotation_number,
-          department: "SALES",
-          amount: quoAmount,
-          user: {
-            username,
-            name: (req as any).user?.name || username,
-            role: userRole,
-            level: userLevel,
-          },
-          executiveFastTrackAllSteps: true,
-        });
+        const { wfResult, creditOverrideToSave } = db.transaction(() => {
+          const wfResult = recordWorkflowStepApproval({
+            expectedStep: req.body.expected_step ?? 0,
+            documentType: "Quotation",
+            documentId: id,
+            documentNumber: quotation.quotation_number || id,
+            documentTitle: quotation.title || quotation.quotation_number,
+            department: "SALES",
+            amount: quoAmount,
+            user: {
+              username,
+              name: (req as any).user?.name || username,
+              role: userRole,
+              level: userLevel,
+            },
+            executiveFastTrackAllSteps: true,
+          });
 
-        if (!wfResult.ok) {
-          return res.status(403).json({ error: wfResult.error });
-        }
+          if (!wfResult.ok) throw Object.assign(new Error(wfResult.error), { approvalStatus: wfResult.conflict ? 409 : 403 });
 
-        const creditOverrideToSave = appliedCreditOverride || effectiveOverrideReason || null;
-        if (wfResult.isFinalStep) {
-          db.prepare(
-            `UPDATE quotations
-             SET status = 'APPROVED',
-                 credit_override_reason = COALESCE(?, credit_override_reason),
-                 workflow_step_index = ?,
-                 workflow_total_steps = ?,
-                 workflow_current_role = 'COMPLETED'
-             WHERE id = ?`,
-          ).run(
-            creditOverrideToSave,
-            wfResult.approval.required_roles.length,
-            wfResult.approval.required_roles.length,
+          const creditOverrideToSave = appliedCreditOverride || effectiveOverrideReason || null;
+          if (wfResult.isFinalStep) {
+            db.prepare(
+              `UPDATE quotations
+               SET status = 'APPROVED',
+                   credit_override_reason = COALESCE(?, credit_override_reason),
+                   workflow_step_index = ?,
+                   workflow_total_steps = ?,
+                   workflow_current_role = 'COMPLETED'
+               WHERE id = ?`,
+            ).run(
+              creditOverrideToSave,
+              wfResult.approval.required_roles.length,
+              wfResult.approval.required_roles.length,
+              id,
+            );
+          } else {
+            db.prepare(
+              `UPDATE quotations
+               SET status = 'PENDING',
+                   credit_override_reason = COALESCE(?, credit_override_reason),
+                   workflow_step_index = ?,
+                   workflow_total_steps = ?,
+                   workflow_current_role = ?,
+                   step_started_at = CURRENT_TIMESTAMP
+               WHERE id = ?`,
+            ).run(
+              creditOverrideToSave,
+              wfResult.approval.current_step_index,
+              wfResult.approval.required_roles.length,
+              wfResult.nextStepRole,
+              id,
+            );
+          }
+
+          outboxService.enqueue(
+            db,
+            "QUOTATIONS",
             id,
+            "UPDATE",
+            { id, status: wfResult.isFinalStep ? "APPROVED" : "PENDING", updated_at: new Date().toISOString() },
+            "BOTH"
           );
-        } else {
-          db.prepare(
-            `UPDATE quotations
-             SET status = 'PENDING',
-                 credit_override_reason = COALESCE(?, credit_override_reason),
-                 workflow_step_index = ?,
-                 workflow_total_steps = ?,
-                 workflow_current_role = ?,
-                 step_started_at = CURRENT_TIMESTAMP
-             WHERE id = ?`,
-          ).run(
-            creditOverrideToSave,
-            wfResult.approval.current_step_index,
-            wfResult.approval.required_roles.length,
-            wfResult.nextStepRole,
-            id,
-          );
-        }
-
-        outboxService.enqueue(
-          db,
-          "QUOTATIONS",
-          id,
-          "UPDATE",
-          { id, status: wfResult.isFinalStep ? "APPROVED" : "PENDING", updated_at: new Date().toISOString() },
-          "BOTH"
-        );
-
+          return { wfResult, creditOverrideToSave };
+        }).immediate();
         logAudit(
           (req.headers["x-user-email"] as string) || null,
           "AUTHORIZE_QUOTATION",
@@ -884,9 +885,13 @@ export function registerQuotationsRoutes(salesRouter: Router) {
 
         res.json({
           success: true,
-          message: "Quotation authorized successfully",
+          is_final_step: wfResult.isFinalStep,
+          message: wfResult.isFinalStep ? "Quotation authorized successfully" : `Awaiting ${wfResult.nextStepRole} approval.`,
         });
       } catch (err: any) {
+        if (err instanceof Error && "approvalStatus" in err) {
+          return res.status(Number(err.approvalStatus)).json({ error: err.message });
+        }
         console.error(err);
         res
           .status(500)

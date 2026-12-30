@@ -266,12 +266,17 @@ export function CreateProjectModal({
         `/api/quotations/${selectedQuoToAuth.id}/authorize`,
         {
           method: "POST",
-          body: JSON.stringify({ pin }),
+          body: JSON.stringify({ pin, expected_step: selectedQuoToAuth.workflow_step_index ?? 0 }),
         },
         user?.username,
       );
 
       if (res.ok) {
+        if (res.data?.is_final_step === false) {
+          setShowAuthorizeModal(false);
+          showToast(res.data.message, "success");
+          return;
+        }
         showToast("Quotation authorized successfully!", "success");
         setShowAuthorizeModal(false);
         setPendingQuoWarning(null);

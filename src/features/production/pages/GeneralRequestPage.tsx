@@ -851,6 +851,7 @@ export default function GeneralRequest() {
           method: "POST",
           body: JSON.stringify({
             pr_id: selectedPrToAuth.id,
+              expected_step: selectedPrToAuth.workflow_step_index ?? 0,
             authorized_doc: digitalSignature,
             pin,
           }),

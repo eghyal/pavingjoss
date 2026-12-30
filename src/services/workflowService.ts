@@ -40,6 +40,7 @@ export interface ActiveWorkflowApproval {
   sla_status: "ON_TRACK" | "WARNING" | "BREACHED";
   remaining_hours: number;
   can_current_user_approve?: boolean;
+  review_step_index?: number;
 }
 
 const EXECUTIVE_ROLES = new Set(["FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN", "GOD_MODE"]);
@@ -415,6 +416,20 @@ export function ensureWorkflowApprovalRecord(params: {
   return enrichWorkflowApprovalRow(inserted);
 }
 
+// Start a fresh queue identity only on an explicit document submission.
+// Historical decisions remain in workflow_audit_logs and document events.
+export function submitDocumentReview(
+  params: Parameters<typeof ensureWorkflowApprovalRecord>[0] & {
+    documentType: "Workspace Document" | "Stamped Document";
+  },
+) {
+  return db.transaction(() => {
+    db.prepare("DELETE FROM workflow_approvals WHERE document_type = ? AND document_id = ?")
+      .run(params.documentType, params.documentId);
+    return ensureWorkflowApprovalRecord(params);
+  }).immediate();
+}
+
 export function enrichWorkflowApprovalRow(row: any, currentUser?: { role?: string; level?: string; username?: string }): ActiveWorkflowApproval {
   let requiredRoles: string[] = ["MANAGER"];
   let approvedSteps: WorkflowStepRecord[] = [];
@@ -466,7 +481,19 @@ export function enrichWorkflowApprovalRow(row: any, currentUser?: { role?: strin
   };
 
   if (currentUser) {
-    enriched.can_current_user_approve = canUserAuthorizeWorkflowStep(currentUser, enriched);
+    // current_step_index counts decisions. Parallel signers may fill slots out of order.
+    const slot = enriched.is_parallel
+      ? requiredRoles.findIndex((role, index) =>
+          !approvedSteps.some(step => step.step_index === index) &&
+          canUserAuthorizeWorkflowStep(currentUser, {
+            department: enriched.department, current_step_role: role,
+            escalated: enriched.escalated && role === enriched.current_step_role,
+            escalated_to: enriched.escalated_to,
+          }))
+      : enriched.current_step_index;
+    enriched.review_step_index = slot;
+    enriched.can_current_user_approve = enriched.status === "PENDING" && slot >= 0 &&
+      (enriched.is_parallel || canUserAuthorizeWorkflowStep(currentUser, enriched));
   }
 
   return enriched;
@@ -575,7 +602,8 @@ export function syncAndGetActiveWorkflowApprovals(currentUser?: {
     }
 
     // 5. Sync Pending Workspace Documents (status = 'PENDING_APPROVAL')
-    const pendingDocs = db
+    const hasWorkspace = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_documents'").get();
+    const pendingDocs = !hasWorkspace ? [] : db
       .prepare(
         `SELECT id, document_code, title, authorization_department, authorization_role, department, created_at, updated_at
          FROM workspace_documents
@@ -628,27 +656,22 @@ export function syncAndGetActiveWorkflowApprovals(currentUser?: {
       // stamped_documents table may not exist yet prior to first stamp call
     }
 
-    // Mark any stale PENDING records in workflow_approvals whose underlying documents are no longer pending
+    // Only an explicit decision may mark a document approved.
     const existingPendingRows = db
-      .prepare("SELECT * FROM workflow_approvals WHERE status = 'PENDING' ORDER BY created_at DESC")
+      .prepare("SELECT * FROM workflow_approvals WHERE status = 'PENDING' ORDER BY julianday(step_started_at), id ASC")
       .all() as any[];
 
     const activeList: ActiveWorkflowApproval[] = [];
     for (const row of existingPendingRows) {
       const key = `${row.document_type}:${row.document_id}`;
-      if (!activeKeys.has(key)) {
-        db.prepare("UPDATE workflow_approvals SET status = 'APPROVED', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(
-          row.id,
-        );
-        continue;
-      }
+      if (!activeKeys.has(key)) continue;
       activeList.push(enrichWorkflowApprovalRow(row, currentUser));
     }
 
     return activeList;
   } catch (err) {
     console.error("[WorkflowEngine] Error syncing active workflow approvals:", err);
-    return [];
+    throw err;
   }
 }
 
@@ -668,14 +691,15 @@ export function evaluateAllWorkflowSlas(actorUsername = "SYSTEM_SLA_ENGINE"): {
     if (item.elapsed_hours >= item.sla_hours && !item.escalated) {
       const targetRole = normalizeWorkflowRoleToken(item.escalate_to || "DIRECTOR", item.department);
 
-      db.prepare(
+      const escalation = db.prepare(
         `UPDATE workflow_approvals
          SET escalated = 1,
              escalated_to = ?,
              escalated_at = ?,
              updated_at = ?
-         WHERE id = ?`,
-      ).run(targetRole, nowIso, nowIso, item.id);
+         WHERE id = ? AND status = 'PENDING' AND current_step_index = ? AND escalated = 0`,
+      ).run(targetRole, nowIso, nowIso, item.id, item.current_step_index);
+      if (!escalation.changes) continue;
 
       // Propagate escalated_to to underlying ERP table so module-level authorize buttons also unlock
       if (item.document_type === "Purchase Request") {
@@ -730,7 +754,7 @@ export function evaluateAllWorkflowSlas(actorUsername = "SYSTEM_SLA_ENGINE"): {
  * Advances or completes a multi-step approval for a document.
  * Returns `isFinalStep: true` when all required matrix steps have been satisfied.
  */
-export function recordWorkflowStepApproval(params: {
+type ApprovalInput = {
   documentType: string;
   documentId: string;
   documentNumber: string;
@@ -740,9 +764,17 @@ export function recordWorkflowStepApproval(params: {
   user: { username: string; name?: string; role: string; level: string };
   note?: string;
   executiveFastTrackAllSteps?: boolean;
-}): {
+  expectedStep?: number;
+};
+
+export function recordWorkflowStepApproval(params: ApprovalInput) {
+  return db.transaction(() => recordLockedStep(params)).immediate();
+}
+
+function recordLockedStep(params: ApprovalInput): {
   ok: boolean;
   error?: string;
+  conflict?: boolean;
   isFinalStep: boolean;
   approval: ActiveWorkflowApproval;
   completedStepRole: string;
@@ -767,7 +799,16 @@ export function recordWorkflowStepApproval(params: {
     .get(instance.id) as any;
   const current = enrichWorkflowApprovalRow(refreshedRow, params.user);
 
-  if (!canUserAuthorizeWorkflowStep(params.user, current)) {
+  if (current.status !== "PENDING" || current.current_step_index >= current.required_roles.length ||
+      (params.expectedStep !== undefined && current.current_step_index !== params.expectedStep) ||
+      current.approved_steps.some(step => step.step_index === current.review_step_index)) {
+    return {
+      ok: false, conflict: true, error: "Approval stage changed. Refresh the queue.", isFinalStep: false,
+      approval: current, completedStepRole: current.current_step_role, nextStepRole: null,
+    };
+  }
+
+  if (!current.can_current_user_approve) {
     return {
       ok: false,
       error: `Access denied. Current stage requires authorization from [${current.current_step_role}]${
@@ -782,10 +823,11 @@ export function recordWorkflowStepApproval(params: {
 
   const nowIso = new Date().toISOString();
   const approvedSteps = [...current.approved_steps];
-  const completedStepRole = current.current_step_role;
+  const slot = current.review_step_index ?? current.current_step_index;
+  const completedStepRole = current.required_roles[slot];
 
   const newStepRecord: WorkflowStepRecord = {
-    step_index: current.current_step_index,
+    step_index: slot,
     required_role: completedStepRole,
     approved_by_username: params.user.username,
     approved_by_name: params.user.name || params.user.username,
@@ -823,7 +865,9 @@ export function recordWorkflowStepApproval(params: {
       current.id,
     );
   } else {
-    nextStepRole = current.required_roles[nextIndex];
+    nextStepRole = current.is_parallel
+      ? current.required_roles.find((_, index) => !approvedSteps.some(step => step.step_index === index))!
+      : current.required_roles[nextIndex];
     const nextSla = resolveWorkflowSla(params.documentType, nextStepRole);
     db.prepare(
       `UPDATE workflow_approvals

@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { submitDocumentReview, normalizeWorkflowRoleToken } from "../../services/workflowService.ts";
+import { Router, type Request, type Response } from "express";
 import crypto from "crypto";
 import db from "../../db/database.ts";
 import { outboxService } from "../../services/outboxService.ts";
@@ -230,6 +231,16 @@ const handleSubmitApproval = (req: any, res: any) => {
         nowIso
       );
 
+      submitDocumentReview({
+        documentType: "Workspace Document",
+        documentId: id,
+        documentNumber: existing.document_code,
+        documentTitle: title || existing.title,
+        department: finalAuthDept,
+        createdAt: nowIso,
+        forcedRoles: [normalizeWorkflowRoleToken(finalAuthRole, finalAuthDept)],
+      });
+
       recordDocumentEvent({
         documentId: id,
         actorUserId: currentUserId,
@@ -285,18 +296,21 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/submit", handleS
 documentWorkflowExportRouter.post("/api/workspace-documents/:id/submit-approval", handleSubmitApproval);
 
 // 7. Approve Document (P0-02, P0-03, P0-07, P1-06)
-documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, res) => {
+documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, res) =>
+  approveWorkspaceDocument(req, res, req.params.id));
+
+export function approveWorkspaceDocument(req: Request, res: Response, id: string) {
   try {
     const authReq = req as AuthenticatedRequest;
-    const { id } = req.params;
 
     const existing: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(id);
     if (!existing) {
       return res.status(404).json({ error: "Document not found" });
     }
 
-    if (existing.status !== "PENDING_APPROVAL") {
-      return res.status(400).json({
+    if (existing.status !== "PENDING_APPROVAL" ||
+        (req.body?.expected_updated_at !== undefined && req.body.expected_updated_at !== existing.updated_at)) {
+      return res.status(409).json({
         error: `Cannot approve document with status '${existing.status}'. Only PENDING_APPROVAL documents can be approved.`,
       });
     }
@@ -328,16 +342,11 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
     const approverName = authReq.user?.name || approverUsername || "Authorized Approver";
     const nowIso = new Date().toISOString();
 
-    // Optional 6-digit Daily Auth Key verification (when submitted from ERP AuthorizeDocModal)
     const rawPin = req.body?.pin || req.body?.daily_key || req.body?.authPin;
-    if (rawPin && typeof rawPin === "string" && rawPin.trim() !== "") {
-      if (!isValidDailyAuthKey(approverUsername, rawPin.trim())) {
-        return res.status(400).json({
-          error: "Invalid 6-digit Daily Auth Key. Please verify your active daily key in your profile header.",
-        });
-      }
+    if (!isValidDailyAuthKey(approverUsername, rawPin)) {
+      return res.status(400).json({ error: "Invalid 6-digit Daily Auth PIN." });
     }
-    const approvalNote = typeof req.body?.approval_note === "string" ? req.body.approval_note.trim() : "";
+    const approvalNote = String(req.body?.approval_note || req.body?.note || "").trim();
 
     let parsedBlocks: any[] = [];
     try {
@@ -373,7 +382,7 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
       status: "APPROVED",
       blocks: approvedBlocks,
     });
-    const docxPath = saveDocxArtifactToDisk(id, curVer, docxArtifact.buffer);
+
 
     const pdfArtifact = generateDeterministicPdfBuffer({
       id,
@@ -391,9 +400,11 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
       approved_at: nowIso,
       blocks: approvedBlocks,
     });
-    const pdfPath = savePdfArtifactToDisk(id, curVer, pdfArtifact.buffer);
-
     const runTx = db.transaction(() => {
+      if (!db.prepare("SELECT 1 FROM workspace_documents WHERE id = ? AND status = 'PENDING_APPROVAL' AND updated_at IS ?")
+        .get(id, existing.updated_at)) return false;
+      const docxPath = saveDocxArtifactToDisk(id, curVer, docxArtifact.buffer);
+      const pdfPath = savePdfArtifactToDisk(id, curVer, pdfArtifact.buffer);
       db.prepare(`
         UPDATE workspace_documents SET
           status = 'APPROVED',
@@ -431,13 +442,21 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
 
       db.prepare("DELETE FROM workspace_document_locks WHERE document_id = ?").run(id);
 
-      try {
-        db.prepare(`
-          UPDATE workflow_approvals
-          SET status = 'APPROVED', updated_at = ?
-          WHERE document_type = 'Workspace Document' AND document_id = ?
-        `).run(nowIso, id);
-      } catch (_) {}
+      const signature = {
+        step_index: 0, required_role: existing.authorization_role,
+        approved_by_username: approverUsername, approved_by_name: approverName,
+        approved_by_role: userRole, approved_by_level: userLevel, approved_at: nowIso,
+        note: approvalNote, via_escalation: Boolean(isEscalatedTarget),
+      };
+      db.prepare(`
+        UPDATE workflow_approvals SET status = 'APPROVED', updated_at = ?, completed_at = ?,
+          current_step_index = 1, approved_steps_json = ?
+        WHERE document_type = 'Workspace Document' AND document_id = ? AND status = 'PENDING'
+      `).run(nowIso, nowIso, JSON.stringify([signature]), id);
+      db.prepare(`
+        INSERT INTO workflow_audit_logs (id, username, action, target_type, target_id, changes)
+        VALUES (?, ?, 'WORKFLOW_FINAL_APPROVED', 'WORKSPACE_DOCUMENT', ?, ?)
+      `).run(crypto.randomUUID(), approverUsername, existing.document_code, JSON.stringify(signature));
 
       recordDocumentEvent({
         documentId: id,
@@ -467,12 +486,14 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
           approved_file_hash: pdfArtifact.sha256,
         }
       );
+      return true;
     });
 
-    runTx();
+    if (!runTx.immediate()) return res.status(409).json({ error: "Document changed. Review it again." });
 
     res.json({
       success: true,
+      is_final_step: true,
       message: `Document ${existing.document_code} has been officially APPROVED by ${approverName}.`,
       data: {
         id,
@@ -490,7 +511,7 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/approve", (req, 
     console.error("Error approving workspace document:", err);
     res.status(500).json({ error: "Failed to approve document: " + err.message });
   }
-});
+}
 
 // 8. Request Revision / Reject Document (P0-02, P0-03, P1-06)
 documentWorkflowExportRouter.post("/api/workspace-documents/:id/revise", (req, res) => {
@@ -540,6 +561,9 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/revise", (req, r
           updated_at = ?
         WHERE id = ?
       `).run(formattedNote, nowIso, id);
+      db.prepare(`UPDATE workflow_approvals SET status = 'REVISION', updated_at = ?
+        WHERE document_type = 'Workspace Document' AND document_id = ? AND status = 'PENDING'`)
+        .run(nowIso, id);
 
       recordDocumentEvent({
         documentId: id,

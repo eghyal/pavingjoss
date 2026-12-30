@@ -362,6 +362,8 @@ function releaseApiSlot(): void {
 }
 
 const NON_CACHEABLE_PREFIXES = [
+  "/api/workflow/",
+  "/api/inventory/sto",
   "/api/auth/",
   "/api/time",
   "/api/health",
@@ -444,10 +446,12 @@ export const apiFetch = async <T = any>(
       : `auto:${methodUpper}:${url}:${hashPayload(typeof body === "string" ? body : "")}`
     : "";
 
+  const flightKey = effectiveEmail + ":" + mutationKey;
+
   // Deduplicate concurrent identical mutations in flight (prevents double-click race conditions)
-  if (isMutation && mutationKey && activeMutationFlight.has(mutationKey)) {
+  if (isMutation && mutationKey && activeMutationFlight.has(flightKey)) {
     return raceWithAbort(
-      activeMutationFlight.get(mutationKey) as Promise<ApiResponse<T>>,
+      activeMutationFlight.get(flightKey) as Promise<ApiResponse<T>>,
       callerSignal,
     );
   }
@@ -708,9 +712,9 @@ export const apiFetch = async <T = any>(
 
   if (isMutation && mutationKey) {
     const promise = executeFetchInternal().finally(() => {
-      activeMutationFlight.delete(mutationKey);
+      activeMutationFlight.delete(flightKey);
     });
-    activeMutationFlight.set(mutationKey, promise);
+    activeMutationFlight.set(flightKey, promise);
     return raceWithAbort(promise, callerSignal);
   }
 

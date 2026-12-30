@@ -55,9 +55,13 @@ export const idempotencyMiddleware = (req: Request, res: Response, next: NextFun
   const ttlMs = isAutoKey ? AUTO_DEBOUNCE_TTL_MS : EXPLICIT_CACHE_TTL_MS;
   const scopedKey = `${userScope}:${req.method}:${req.path}:${trimmed}`;
 
+  // A new signature always needs a live session, PIN verification and a current stage.
+  // Retain the in-flight lock, but never replay a previously signed response.
+  const signed = ["pin", "current_pin", "new_pin", "override_pin", "auth_pin", "authPin", "daily_key"]
+    .some(key => Object.hasOwn(req.body ?? {}, key));
   // 1. Check if identical request recently completed within its TTL window
   const cached = idempotencyResponseCache.get(scopedKey);
-  if (cached && Date.now() - cached.timestamp < cached.ttlMs) {
+  if (!signed && cached && Date.now() - cached.timestamp < cached.ttlMs) {
     return res.status(cached.status).json(cached.body);
   }
 
@@ -74,7 +78,7 @@ export const idempotencyMiddleware = (req: Request, res: Response, next: NextFun
   res.json = (body: any) => {
     IdempotencyGuard.release(scopedKey);
     const status = res.statusCode || 200;
-    if (status >= 200 && status < 300) {
+    if (!signed && status >= 200 && status < 300) {
       idempotencyResponseCache.set(scopedKey, {
         status,
         body,

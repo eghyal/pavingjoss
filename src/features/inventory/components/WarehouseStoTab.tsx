@@ -39,7 +39,7 @@ import {
 import { AuthorizeDocModal } from "@/shared/erp/AuthorizeDocModal";
 import { ReviseDocModal } from "@/shared/erp/ReviseDocModal";
 import { hasGodMode } from "@/utils/permissions";
-import { isValidDailyAuthKey } from "@/utils/auth";
+import { isValidSixDigitPin } from "@/utils/auth";
 import { cn, formatIDR } from "@/utils/format";
 import type { WarehouseInventoryItem } from "./StockTable";
 
@@ -143,6 +143,7 @@ interface StoSessionDocument {
   reference_note?: string;
   created_by?: string;
   created_at?: string;
+  updated_at?: string;
   spv_authorized_by?: string | null;
   spv_authorized_at?: string | null;
   warehouse_authorized_by?: string | null;
@@ -190,6 +191,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Opname Form State (On-demand, no month dropdown selector)
+  const [editingVersion, setEditingVersion] = useState<string>();
   const [editingStoId, setEditingStoId] = useState<string | null>(null);
   const [editingStoNumber, setEditingStoNumber] = useState<string | null>(null);
   const [editingRevisionNote, setEditingRevisionNote] = useState<string | null>(null);
@@ -235,7 +237,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       ["SUPERVISOR", "MANAGER"].includes(userLevel));
 
   const canAuthorizeFinance =
-    isGodOrExec || userRole === "FINANCE";
+    isGodOrExec || (userRole === "FINANCE" && ["SUPERVISOR", "MANAGER"].includes(userLevel));
 
   const canSubmitForm =
     isGodOrExec || userRole === "WAREHOUSE" || userRole === "LOGISTICS";
@@ -278,10 +280,13 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     [activeWots]
   );
 
+  const latestLoad = React.useRef(0);
   const fetchStoData = useCallback(async () => {
+    const request = ++latestLoad.current;
     setIsLoading(true);
     try {
       const res = await apiFetch("/api/inventory/sto", {}, user?.username);
+      if (request !== latestLoad.current) return;
       if (res.ok && res.data) {
         const loadedSessions: StoSessionDocument[] = Array.isArray(res.data.sessions)
           ? res.data.sessions
@@ -306,13 +311,20 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
       console.error(e);
       showToast("Unable to reach Stock Opname service.", "error");
     } finally {
-      setIsLoading(false);
+      if (request === latestLoad.current) setIsLoading(false);
     }
   }, [user?.username, showToast]);
 
   useEffect(() => {
     fetchStoData();
+    return () => { latestLoad.current++; };
   }, [fetchStoData]);
+
+  useEffect(() => {
+    if (subTab !== "QUEUE") return;
+    window.addEventListener("focus", fetchStoData);
+    return () => window.removeEventListener("focus", fetchStoData);
+  }, [subTab, fetchStoData]);
 
   const addedStockIds = useMemo(() => new Set(
     formRows.filter(row => row.line_type === "RAW_MATERIAL").map(row => row.item_id)
@@ -607,6 +619,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   };
 
   const handleResetForm = () => {
+    setEditingVersion(undefined);
     setEditingStoId(null);
     setEditingStoNumber(null);
     setEditingRevisionNote(null);
@@ -617,6 +630,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
 
   // Load an existing DRAFTED or REVISION document into the Opname Form for editing/resubmission
   const handleEditDocumentInForm = (doc: StoSessionDocument) => {
+    setEditingVersion(doc.updated_at);
     setEditingStoId(doc.id);
     setEditingStoNumber(doc.sto_number);
     setEditingRevisionNote(doc.revision_note || null);
@@ -714,6 +728,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     try {
       const payload = {
         sto_id: editingStoId || undefined,
+        expected_updated_at: editingVersion,
         opname_date: opnameDate,
         notes: sessionNotes.trim(),
         items: formRows.map((r) => ({
@@ -769,7 +784,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
     const doc = authModalState.doc;
     if (!doc) return;
 
-    if (!isValidDailyAuthKey(user?.username, pin)) {
+    if (!isValidSixDigitPin(pin)) {
       showToast("Invalid Daily Authorization PIN.", "error");
       return;
     }
@@ -785,7 +800,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         endpoint,
         {
           method: "POST",
-          body: JSON.stringify({ pin, action: "AUTHORIZE" }),
+          body: JSON.stringify({ pin, action: "AUTHORIZE", expected_updated_at: doc.updated_at }),
         },
         user?.username
       );
@@ -806,6 +821,10 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         setAuthModalState({ isOpen: false, stage: "SPV", doc: null });
         await fetchStoData();
       } else {
+        if (res.status === 409) {
+          setAuthModalState({ isOpen: false, stage: "SPV", doc: null });
+          await fetchStoData();
+        }
         showToast(res.error || "Authorization failed.", "error");
       }
     } catch (e) {
@@ -817,7 +836,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
   };
 
   // Return for Revision
-  const handleConfirmRevise = async (note: string) => {
+  const handleConfirmRevise = async (note: string, pin?: string) => {
     if (!reviseModalDoc) return;
     setIsRevising(true);
     try {
@@ -825,7 +844,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         `/api/inventory/sto/${encodeURIComponent(reviseModalDoc.id)}/revise`,
         {
           method: "POST",
-          body: JSON.stringify({ revision_note: note }),
+          body: JSON.stringify({ revision_note: note, pin, expected_updated_at: reviseModalDoc.updated_at }),
         },
         user?.username
       );
@@ -837,6 +856,10 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
         setReviseModalDoc(null);
         await fetchStoData();
       } else {
+        if (res.status === 409) {
+          setReviseModalDoc(null);
+          await fetchStoData();
+        }
         showToast(res.error || "Failed to return document for revision.", "error");
       }
     } catch (e) {
@@ -1558,17 +1581,17 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                           </span>
                           {doc.spv_authorized_by && (
                             <span>
-                              SPV Approved:{" "}
+                              SPV · {" "}
                               <strong className="text-emerald-700">
-                                @{doc.spv_authorized_by}
+                                Approve by ‘{doc.spv_authorized_by}’
                               </strong>
                             </span>
                           )}
                           {doc.authorized_by && (
                             <span>
-                              Finance Approved:{" "}
+                              Finance · {" "}
                               <strong className="text-emerald-700">
-                                @{doc.authorized_by}
+                                Approve by ‘{doc.authorized_by}’
                               </strong>
                             </span>
                           )}
@@ -1890,6 +1913,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
           partnerName={String(reviseModalDoc.opname_date || "").slice(0, 10)}
           amount={Number(reviseModalDoc.net_variance_value || 0)}
           isSubmitting={isRevising}
+          requirePin
           onRevise={handleConfirmRevise}
         />
       )}
