@@ -168,10 +168,16 @@ function handleShopAuthError(res: Response, err: any, fallbackMessage: string) {
 
 export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
   shopRouter.get("/api/shop/mobile-config", (_req, res) => {
+    const googleEnabled = process.env.SHOP_GOOGLE_ID_TOKEN_ENABLED === "true";
+    const webClientId = process.env.VITE_GOOGLE_CLIENT_ID?.trim() || "";
+    // Only the public Web audience may be returned to Credential Manager.
+    const googleClientId = googleEnabled && /^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(webClientId)
+      ? webClientId : undefined;
     res.set("Cache-Control", "no-store").json({
+      google_server_client_id: googleClientId,
       capabilities: {
-        social_google: process.env.SHOP_GOOGLE_ID_TOKEN_ENABLED === "true",
-        google_id_token: process.env.SHOP_GOOGLE_ID_TOKEN_ENABLED === "true",
+        social_google: googleEnabled,
+        google_id_token: googleEnabled,
         orders: true,
         orders_owner_scoped: true,
         rfq: true,
