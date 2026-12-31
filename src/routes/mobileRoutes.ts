@@ -7,7 +7,7 @@ import { Router, type NextFunction, type Response } from "express";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import db, { getSqliteWalTelemetry } from "../db/database.ts";
-import { getSupabaseServerStatus } from "../db/postgresBridge.ts";
+import { configuredSupabaseUrl, getSupabaseServerStatus } from "../db/postgresBridge.ts";
 import { getPgEngineInfo } from "../db/postgresClient.ts";
 import { queueProductionUpdate } from "../services/socketBatcher.ts";
 import {
@@ -1212,7 +1212,7 @@ mobileRouter.get("/api/mobile/blueprint", (_req, res) => {
       shared_with_web_erp: true,
       primary_sqlite_db: "data/erp.db",
       attendance_shard_db: "data/hr_attendance.db",
-      supabase_postgres_url: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || null,
+      supabase_postgres_url: configuredSupabaseUrl ? new URL(configuredSupabaseUrl).origin : null,
       supabase_sync_table: "public.erp_sync_records",
     },
     roles_supported: {

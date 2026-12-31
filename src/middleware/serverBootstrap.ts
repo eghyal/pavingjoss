@@ -5,6 +5,7 @@ import { Server as SocketIOServer } from "socket.io";
 import jwt from "jsonwebtoken";
 import { JWT_SECRET, type AuthenticatedRequest } from "./auth.ts";
 import {
+  checkShopGoogleProvider,
   initPostgresDb,
   rehydrateSqliteFromSupabase,
   getSupabaseServerStatus,
@@ -190,6 +191,9 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
 }
 
 export function runServerStartupTasks(): void {
+  if (process.env.SHOP_GOOGLE_ID_TOKEN_ENABLED === "true") {
+    void checkShopGoogleProvider().then((status) => console.info("[Shop Google]", status));
+  }
   setTimeout(() => {
     try {
       initShopCatalogAndSeed();

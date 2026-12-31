@@ -267,6 +267,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
   });
 
   shopRouter.get("/api/shop/customer-session", (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
       const token = extractShopCustomerToken(req);
       if (!token) {
@@ -279,7 +280,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
 
       const authSession = resolveAuthenticatedShopCustomer(db, token);
       if (!authSession) {
-        clearShopCustomerCookie(req, res);
+        // A delayed session read must never clear a newer login cookie.
         return res.status(401).json({
           success: false,
           code: "SESSION_EXPIRED",

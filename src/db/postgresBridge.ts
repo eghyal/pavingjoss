@@ -15,14 +15,13 @@ import sqliteDb, {
 } from "./database.ts";
 import { getJwtSecurityMetadata } from "../middleware/auth.ts";
 
-const SUPABASE_URL =
-  process.env.VITE_SUPABASE_URL ||
-  process.env.SUPABASE_URL ||
-  "http://127.0.0.1:1";
+export const configuredSupabaseUrl =
+  process.env.VITE_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim() || null;
+const SUPABASE_URL = configuredSupabaseUrl || "http://127.0.0.1:1";
 
 const SUPABASE_PUBLISHABLE_KEY =
-  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  process.env.SUPABASE_ANON_KEY?.trim() ||
   "offline-local";
 
 const SUPABASE_SERVICE_ROLE_KEY = (
@@ -51,6 +50,26 @@ function makeSupabaseServerClient(key: string) {
 }
 
 export const supabaseServerClient = makeSupabaseServerClient(activeSupabaseKey);
+
+// Diagnostic only. Google availability must not block ERP startup or offline work.
+export async function checkShopGoogleProvider(): Promise<string> {
+  if (!configuredSupabaseUrl || SUPABASE_PUBLISHABLE_KEY === "offline-local") {
+    return "missing Supabase URL or publishable key";
+  }
+  try {
+    const response = await fetch(new URL("/auth/v1/settings", SUPABASE_URL), {
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY },
+      signal: AbortSignal.timeout(8000),
+      redirect: "error",
+    });
+    if (!response.ok) return `Supabase Auth HTTP ${response.status}`;
+    const settings = await response.json();
+    if (settings.external?.google !== true) return "Google provider disabled";
+    return settings.disable_signup ? "Google enabled, registration disabled" : "Google enabled";
+  } catch {
+    return "Supabase Auth settings unavailable";
+  }
+}
 
 export function createSupabaseOAuthClient() {
   return makeSupabaseServerClient(SUPABASE_PUBLISHABLE_KEY);

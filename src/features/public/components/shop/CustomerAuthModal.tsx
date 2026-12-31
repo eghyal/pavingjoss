@@ -607,9 +607,18 @@ export function CustomerAuthModal({
       throw new Error(json?.error || "Gagal menyinkronkan akun dengan server Toko Pabrik.");
     }
 
-    localStorage.setItem("shop_customer_session_v1", JSON.stringify(json.data));
+    const session = await fetch("/api/shop/customer-session", {
+      credentials: "include",
+      cache: "no-store",
+    });
+    const verified = await session.json().catch(() => null);
+    if (!session.ok || !verified?.success || !verified.data?.id ||
+        verified.data.id !== json.data?.id) {
+      throw new Error("Sesi pelanggan belum terkonfirmasi. Izinkan cookie situs dan coba kembali.");
+    }
+    localStorage.setItem("shop_customer_session_v1", JSON.stringify(verified.data));
     window.dispatchEvent(new Event("shop_customer_auth_changed"));
-    onSuccess(json.data);
+    onSuccess(verified.data);
     onClose();
   }
 
@@ -645,11 +654,11 @@ export function CustomerAuthModal({
           setErrorMsg(null);
           void exchangeGoogleRef
             .current({ id_token: credential, nonce })
-            .catch(() => {
+            .catch((error) => {
               if (!active) return;
               setGisReady(false);
               target.replaceChildren();
-              setErrorMsg("Google belum dapat memverifikasi sesi. Coba lagi atau pilih OTP.");
+              setErrorMsg(error instanceof Error ? error.message : "Google belum dapat memverifikasi sesi. Coba lagi atau pilih OTP.");
             })
             .finally(() => {
               if (active) setOauthLoadingProvider(null);

@@ -222,9 +222,12 @@ export default function Shop() {
     }
   };
 
+  const restoringSession = useRef<AbortController | null>(null);
   // Listen for customer auth changes across components/tabs and validate session with server
   useEffect(() => {
-    const syncLocalAuthState = () => {
+    const syncLocalAuthState = (event: Event) => {
+      if (event instanceof StorageEvent && event.key !== null && event.key !== "shop_customer_session_v1") return;
+      restoringSession.current?.abort();
       try {
         const raw = localStorage.getItem("shop_customer_session_v1");
         if (!raw) {
@@ -256,6 +259,7 @@ export default function Shop() {
   useEffect(() => {
     const controller = new AbortController();
 
+    restoringSession.current = controller;
     fetch("/api/shop/customer-session", {
       credentials: "include",
       signal: controller.signal,
@@ -547,6 +551,7 @@ export default function Shop() {
   );
 
   const handleAuthSuccess = (newCustomer: any) => {
+    restoringSession.current?.abort();
     rotateVisitorSession();
     setCustomer(newCustomer);
     fetchCustomerOrders(newCustomer);
