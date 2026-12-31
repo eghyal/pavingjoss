@@ -1,4 +1,4 @@
-import {inquiryOnly,purchaseIssue,catalogPrice} from "@/utils/shopPurchase";
+import { inquiryOnly, purchaseIssue, catalogPrice } from "@/utils/shopPurchase";
 import { useRef, useState } from "react";
 import { Heart, Plus, Package } from "lucide-react";
 import type { ShopProduct } from "@/types/shop";
@@ -7,6 +7,7 @@ import { formatIDR } from "@/utils/format";
 export type CatalogMode = "grid" | "list" | "feed";
 interface Props {
   product: ShopProduct;
+  discussionOnly?: boolean;
   mode: CatalogMode;
   saved: boolean;
   pending: boolean;
@@ -16,6 +17,7 @@ interface Props {
 }
 export function ProductCard({
   product: p,
+  discussionOnly = false,
   mode,
   saved,
   pending,
@@ -28,7 +30,7 @@ export function ProductCard({
   const price = catalogPrice(p);
   const quote = inquiryOnly(p);
   const qty = Math.max(1, p.moq || 1);
-  const available = quote || !purchaseIssue(p,qty);
+  const available = quote || !purchaseIssue(p, qty);
   const feed = mode === "feed",
     list = mode === "list";
   const add = () => {
@@ -44,7 +46,8 @@ export function ProductCard({
       }
       onTouchStart={(e) => {
         const t = e.touches[0];
-        start.current = feed && e.touches.length === 1 ? [t.clientX, t.clientY] : null;
+        start.current =
+          !discussionOnly && feed && e.touches.length === 1 ? [t.clientX, t.clientY] : null;
       }}
       onTouchCancel={() => (start.current = null)}
       onTouchEnd={(e) => {
@@ -68,10 +71,10 @@ export function ProductCard({
           className={
             "grid place-items-center overflow-hidden bg-stone-100 " +
             (list
-              ? "size-24 sm:size-32 shrink-0"
+              ? "size-24 m-2 rounded-xl md:m-0 md:size-32 shrink-0"
               : feed
                 ? "min-h-0 w-full flex-1"
-                : "w-full aspect-square md:aspect-[4/3]")
+                : "m-2 mb-0 self-stretch rounded-xl aspect-square md:m-0 md:rounded-none md:w-full md:aspect-[4/3]")
           }
         >
           {p.image_url && broken !== p.image_url ? (
@@ -87,7 +90,8 @@ export function ProductCard({
             />
           ) : (
             <span className="grid justify-items-center gap-1 px-1 text-center text-[11px] leading-tight text-stone-500">
-              <Package size={24} strokeWidth={1.5} />Foto belum tersedia
+              <Package size={24} strokeWidth={1.5} />
+              Foto belum tersedia
             </span>
           )}
         </span>
@@ -101,7 +105,8 @@ export function ProductCard({
           </strong>
           {!quote && price < p.unit_price && (
             <del className="block mt-1 text-[11px] md:text-sm text-stone-500 break-words">
-              <span className="sr-only">Harga semula </span>{formatIDR(p.unit_price)}
+              <span className="sr-only">Harga semula </span>
+              {formatIDR(p.unit_price)}
             </del>
           )}
           <span className="block text-red-700 font-semibold text-xs md:text-sm mt-1 break-words">
@@ -114,42 +119,51 @@ export function ProductCard({
           )}
         </span>
       </button>
-      <div
-        className={
-          (mode === "grid" ? "hidden md:flex " : "flex ") +
-          "items-center gap-1 px-2 pb-2 sm:px-4 " +
-          (list ? "flex-col sm:flex-row pt-2" : feed ? "justify-center" : "justify-between")
-        }
-      >
-        <button
-          disabled={pending}
-          aria-label={"Favorit " + p.name}
-          aria-pressed={saved}
-          onClick={toggle}
-          className="size-10 grid place-items-center rounded-full hover:bg-rose-50 aria-pressed:text-red-700"
-        >
-          <Heart size={19} fill={saved ? "currentColor" : "none"} />
-        </button>
-        {feed && (
-          <span className="text-xs text-stone-600">
-            ← Favorit · {quote ? "Penawaran" : "Keranjang"} →
-          </span>
-        )}
-        <button
-          aria-label={
-            (quote
-              ? "Kirim Inquiry "
-              : available
-                ? "Tambah ke keranjang "
-                : "Stok tidak tersedia ") + p.name
+      {!discussionOnly && (
+        <div
+          className={
+            (mode === "grid"
+              ? "flex max-md:absolute max-md:top-2 max-md:right-2 max-md:aspect-square max-md:w-[calc(100%-1rem)] max-md:flex-col max-md:items-end max-md:p-0 max-md:pointer-events-none "
+              : "flex ") +
+            "items-center gap-1 px-2 pb-2 sm:px-4 " +
+            (list ? "flex-col sm:flex-row pt-2" : feed ? "justify-center" : "justify-between")
           }
-          disabled={!available}
-          onClick={add}
-          className="grid place-items-center size-10 bg-red-700 text-white rounded-full hover:bg-red-800 disabled:bg-stone-300"
         >
-          <Plus size={19} />
-        </button>
-      </div>
+          <button
+            disabled={pending}
+            aria-label={"Favorit " + p.name}
+            aria-pressed={saved}
+            onClick={toggle}
+            className="pointer-events-auto size-10 grid place-items-center rounded-full hover:bg-rose-50 aria-pressed:text-red-700"
+          >
+            <Heart size={19} fill={saved ? "currentColor" : "none"} />
+          </button>
+          {feed && (
+            <span className="text-xs text-stone-600">
+              ← Favorit · {quote ? "Penawaran" : "Keranjang"} →
+            </span>
+          )}
+          <button
+            aria-label={
+              (quote
+                ? "Kirim Inquiry "
+                : available
+                  ? "Tambah ke keranjang "
+                  : "Stok tidak tersedia ") + p.name
+            }
+            disabled={!available}
+            onClick={add}
+            className={
+              "pointer-events-auto grid place-items-center size-10 rounded-full disabled:opacity-50 " +
+              (mode === "grid"
+                ? "max-md:bg-white max-md:shadow-sm max-md:m-1 md:bg-red-700 md:text-white"
+                : "bg-red-700 text-white hover:bg-red-800")
+            }
+          >
+            <Plus size={19} />
+          </button>
+        </div>
+      )}
     </article>
   );
 }

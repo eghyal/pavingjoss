@@ -1,3 +1,5 @@
+import { cartProductSql } from "./shopCatalog.ts";
+import { catalogPrice, purchaseIssue } from "../../utils/shopPurchase.ts";
 import { IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../../services/production/commandReceiptService.ts";
 import { shopOperationPattern, paymentInstructions } from "./shopPayment.ts";
 import { randomBytes } from "node:crypto";
@@ -9,7 +11,7 @@ import {
   SHOP_SESSION_TTL_MS,
   ShopAuthError,
   authenticateWithSupabaseOAuth,
-  buildCustomerSessionPayload,
+  buildCustomerSessionPayload, cartVersion,
   normalizeShopPhone,
   requestLoginOtp,
   requestRegisterOtp,
@@ -615,61 +617,39 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
       }
 
       const { shopCustomer, leadRow } = authSession;
-      const { cart_items = [] } = req.body || {};
-      const items = Array.isArray(cart_items) ? cart_items : [];
-      let cartTotalValue = 0;
-      let cartTotalItems = 0;
-      const snapshotItems = items.map((i: any) => {
-        const qty = Number(i.qty) || 1;
-        const price =
-          Number(i.product?.promo_price > 0 ? i.product.promo_price : i.product?.unit_price) || 0;
-        cartTotalValue += price * qty;
-        cartTotalItems += qty;
-        return {
-          item_id: i.product?.id || i.item_id || "",
-          item_code: i.product?.item_code || i.item_code || "",
-          name: i.product?.name || i.name || "Item",
-          qty,
-          uom: i.product?.uom || i.uom || "Unit",
-          price,
-          total: price * qty,
-          image_url: i.product?.image_url || i.image_url || null,
-        };
-      });
-
-      if (leadRow?.id) {
-        db.prepare(`
-          UPDATE potential_customers
-          SET cart_snapshot = ?,
-              cart_total_value = ?,
-              cart_total_items = ?,
-              last_active_at = ?
-          WHERE id = ?
-        `).run(
-          JSON.stringify(snapshotItems),
-          cartTotalValue,
-          cartTotalItems,
-          new Date().toISOString(),
-          leadRow.id,
-        );
-      } else {
-        db.prepare(`
-          UPDATE potential_customers
-          SET cart_snapshot = ?,
-              cart_total_value = ?,
-              cart_total_items = ?,
-              last_active_at = ?
-          WHERE shop_customer_id = ?
-        `).run(
-          JSON.stringify(snapshotItems),
-          cartTotalValue,
-          cartTotalItems,
-          new Date().toISOString(),
-          shopCustomer.id,
-        );
+      const { cart_items, customer_id, cart_version } = req.body || {};
+      if (!leadRow?.id || (customer_id != null && shopCustomer.id !== customer_id))
+        return res.status(409).json({error:"Muat ulang sesi pelanggan."});
+      if (!Array.isArray(cart_items)) return res.status(400).json({error:"Keranjang tidak valid."});
+      const totals = new Map<string,number>();
+      for (const row of cart_items) {
+        const id = row?.item_id ?? row?.product?.id;
+        if (typeof id !== "string" || !id || (row.product?.id && row.product.id !== id) ||
+            !Number.isSafeInteger(row.qty) || row.qty < 1)
+          return res.status(400).json({error:"Produk atau jumlah tidak valid."});
+        totals.set(id,(totals.get(id) ?? 0) + row.qty);
       }
-
-      return res.json({ success: true });
+      const result = db.transaction(() => {
+        const lookup = db.prepare(cartProductSql);
+        const snapshot: CartLine[] = [];
+        for (const [id,qty] of totals) {
+          const item = lookup.get(id) as any;
+          if (!item) return {status:400,body:{error:"Produk tidak tersedia di katalog."}};
+          const issue = purchaseIssue(item,qty);
+          const price = catalogPrice(item);
+          if (issue || !Number.isSafeInteger(price*qty))
+            return {status:400,body:{error:issue || "Nilai tidak valid."}};
+          snapshot.push({item_id:id,item_code:item.item_code,name:item.name,qty,uom:item.uom,
+            price,total:price*qty,image_url:item.image_url});
+        }
+        const current = readCart((db.prepare("SELECT cart_snapshot FROM potential_customers WHERE id=?").get(leadRow.id) as any).cart_snapshot);
+        const version = cartVersion(snapshot);
+        if (cart_version != null && cart_version !== cartVersion(current) && version !== cartVersion(current))
+          return {status:409,body:{error:"Draf ERP berubah. Muat ulang sebelum menyinkronkan.",cart_snapshot:current,cart_version:cartVersion(current)}};
+        saveCartSnapshot(leadRow.id,snapshot);
+        return {status:200,body:{success:true,cart_snapshot:snapshot,cart_version:version}};
+      })();
+      return res.status(result.status).json(result.body);
     } catch (err: any) {
       console.error("[Shop API] Error syncing cart snapshot:", err);
       return res.status(500).json({ success: false, error: err.message });
@@ -933,4 +913,18 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
       res.status(500).json({ success: false, error: "Failed to confirm payment" });
     }
   });
+}
+
+type CartLine = {item_id:string; item_code:string;name:string;qty:number;uom:string;price:number;total:number;image_url:string|null};
+export function readCart(raw: string|null): CartLine[] {
+  try {
+    const rows = JSON.parse(raw || "[]");
+    return Array.isArray(rows) ? rows.filter(row=>row && typeof row === "object") : [];
+  } catch {return [];}
+}
+
+export function saveCartSnapshot(leadId:string, snapshot:CartLine[]) {
+  db.prepare(`UPDATE potential_customers SET cart_snapshot=?,cart_total_value=?,cart_total_items=?,last_active_at=? WHERE id=?`)
+    .run(JSON.stringify(snapshot), snapshot.reduce((sum,row)=>sum+(Number(row.total)||0),0),
+      snapshot.reduce((sum,row)=>sum+(Number(row.qty)||0),0), new Date().toISOString(),leadId);
 }

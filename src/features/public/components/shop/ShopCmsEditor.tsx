@@ -69,18 +69,17 @@ export const ShopCmsEditor: React.FC = () => {
     if (e) e.preventDefault();
     setIsSaving(true);
     try {
-      // Optimistically broadcast immediately (< 5ms) so open /shop tabs update right away
-      broadcastCmsUpdate("shop", cms);
+      const published = mergeShopCms(cms);
       const res = await apiFetch(
         "/api/cms/shop",
         {
           method: "PUT",
-          body: JSON.stringify(cms),
+          body: JSON.stringify(published),
         },
         user?.username,
       );
       if (res.ok) {
-        broadcastCmsUpdate("shop", cms);
+        broadcastCmsUpdate("shop", published);
         showToast(
           "Shop storefront CMS (/shop) successfully saved and published in real-time!",
           "success",
@@ -272,6 +271,22 @@ export const ShopCmsEditor: React.FC = () => {
         <div className="lg:col-span-5 bg-white rounded-xl border border-stone-200/90 shadow-2xs p-4 sm:p-5 space-y-4">
           {subTab === "banner" && (
             <div className="space-y-4">
+              <fieldset className="space-y-3 border-b border-stone-200 pb-4">
+                <legend className="text-sm font-bold">Home · Inspiration cards</legend>
+                <p className="text-xs text-stone-600">Shop Mobile &amp; mobile website. Leave a field blank to use its default message.</p>
+                {cms.home_messages.map((message, i) => (
+                  <label key={i} className="block text-xs font-medium">
+                    Card {i + 1} · {message.length}/48
+                    <input className="mt-1 w-full rounded-xl border border-stone-200 p-3" maxLength={48}
+                      value={message} placeholder={DEFAULT_SHOP_CMS.home_messages[i]}
+                      onChange={event => {
+                        const home_messages = [...cms.home_messages];
+                        home_messages[i] = event.target.value;
+                        setCms({ ...cms, home_messages });
+                      }} />
+                  </label>
+                ))}
+              </fieldset>
               <div className="border-b border-stone-200/80 pb-3">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-stone-900">
                   Announcement Ticker, Header &amp; Promo Campaign Banner

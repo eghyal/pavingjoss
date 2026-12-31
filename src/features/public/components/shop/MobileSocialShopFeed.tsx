@@ -1,3 +1,4 @@
+import {galleryPhotos} from "./ShopHighlights";
 import "./shopMosaic.css";
 import {ShopEmpty} from "./ShopEmpty";
 import {inquiryOnly} from "@/utils/shopPurchase";
@@ -39,12 +40,13 @@ function ProductMosaic({product}:{product:ShopProduct}) {
     observer.observe(ref.current);
     return ()=>observer.disconnect();
   },[]);
-  const photos = [...new Set([product.image_url,...(Array.isArray(product.gallery_urls)?product.gallery_urls:[])].filter(Boolean))];
+  const photos = galleryPhotos(product);
+  if(!photos.length) return <div ref={ref} className="absolute inset-0 bg-stone-100" aria-hidden />;
   return <div className="shop-mosaic" ref={ref} data-visible={visible} aria-hidden>
     {[0,1,2].map(row=><div key={row}>
-      {[0,1,2,0,1,2].map((col,i)=><img key={i} loading="lazy" decoding="async" alt="" draggable={false}
+      {[0,1,2,0,1,2].map((col,i)=><img key={photos[(row+col)%photos.length]+i} loading="lazy" decoding="async" alt="" draggable={false}
         style={{flex:[36,58,48][(col+row)%3]}} src={photos[(row+col)%photos.length]}
-        onError={e=>{if(e.currentTarget.getAttribute("src")!==product.image_url)e.currentTarget.src=product.image_url;}}/>)}
+        onError={e=>{e.currentTarget.style.visibility="hidden";}}/>)}
     </div>)}
   </div>;
 }

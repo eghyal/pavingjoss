@@ -12,6 +12,7 @@ import { Input } from "@/shared/ui/Input";
 import { Modal } from "@/shared/ui/Modal";
 import { Textarea } from "@/shared/ui/Textarea";
 import { useToast } from "@/shared/contexts/ToastContext";
+import { inquiryOnly } from "@/utils/shopPurchase";
 import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
@@ -180,6 +181,10 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
             onSubmit={async (e) => {
               e.preventDefault();
               if (rfqSubmitting) return;
+              if (selectedProduct && !bundle && !inquiryOnly(selectedProduct)) {
+                showToast("Gunakan keranjang untuk produk katalog.", "error");
+                return;
+              }
               if (!rfqForm.project_location.trim() || (!selectedProduct && (!rfqForm.item_name.trim() || !rfqForm.uom.trim()))) {
                 showToast("Lengkapi material, satuan, dan lokasi proyek.", "error");
                 return;
@@ -206,7 +211,7 @@ export const StorefrontRfqModal: React.FC<StorefrontRfqModalProps> = ({
                     phone: cPhone,
                     email: cEmail,
                     project_location:
-                      rfqForm.project_location.trim() || "Jawa Timur",
+                      rfqForm.project_location.trim(),
                     package_id: bundle?.id,
                     item_id: bundle ? null : selectedProduct?.id || null,
                     item_name: selectedProduct?.name || rfqForm.item_name.trim(),

@@ -114,6 +114,7 @@ export function CartDrawer({
   promoProducts = [],
   onAddPromoItem,
 }: CartDrawerProps) {
+  const invalidLine = items.map(({product,qty})=>purchaseIssue(product,qty)).find(Boolean);
   // State for top promo board banner carousel
   const [activePromoIndex, setActivePromoIndex] = useState(0);
   const [internalPromoItems, setInternalPromoItems] = useState<ShopProduct[]>([]);
@@ -339,9 +340,9 @@ export function CartDrawer({
         )}
 
         {/* Scrollable Cart Items List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 divide-y divide-stone-100 min-h-[160px]">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 divide-y divide-stone-100 min-h-0">
           {items.length === 0 ? (
-            <div className="h-full py-10 flex flex-col items-center justify-center text-center px-4">
+            <div className="min-h-full flex flex-col items-center justify-center text-center px-4 [&_[role=status]]:py-3">
               <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center mb-2.5 text-neutral-400">
                 <ShoppingBag className="w-6 h-6" />
               </div>
@@ -450,10 +451,12 @@ export function CartDrawer({
               </span>
             </div>
 
+            {invalidLine && <p role="status" className="text-xs text-red-800">{invalidLine}</p>}
             {/* Checkout Action Button */}
             <button
+              disabled={!!invalidLine}
               onClick={onProceedCheckout}
-              className="w-full py-3 px-4 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs sm:text-sm shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="disabled:opacity-50 disabled:cursor-not-allowed w-full py-3 px-4 rounded-xl bg-[#b02524] hover:bg-[#961f1e] active:bg-[#7e1a19] text-white font-bold text-xs sm:text-sm shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               <span>Bayar</span>
               <ArrowRight className="w-4 h-4" />

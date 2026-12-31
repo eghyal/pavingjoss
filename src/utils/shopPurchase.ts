@@ -9,6 +9,14 @@ export function catalogPrice(p: ShopProduct) {
 }
 
 export function purchaseIssue(p: ShopProduct, qty: number) {
+  if (
+    p.is_active === false ||
+    p.is_active === 0 ||
+    p.is_published_shop === 0 ||
+    p.is_published_shop === false ||
+    p.deleted_at
+  )
+    return "Produk tidak lagi tersedia di katalog.";
   if (inquiryOnly(p)) return "Gunakan Kirim Inquiry untuk produk khusus.";
   if (
     !p.id ||

@@ -13,7 +13,12 @@ export function useShopCart(customerId?: string) {
       const key = getCartKey(id);
       const stored = localStorage.getItem(key);
       const parsed = stored ? JSON.parse(stored) : [];
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (row) =>
+              typeof row?.product?.id === "string" && Number.isSafeInteger(row.qty) && row.qty > 0,
+          )
+        : [];
     } catch {
       return [];
     }
@@ -63,13 +68,15 @@ export function useShopCart(customerId?: string) {
     setItems(loadCartItems(customerId));
   }, [customerId, loadCartItems]);
 
+  const [edit, setEdit] = useState<{ id: string; lines: CartItem[] } | null>(null);
   const saveCart = useCallback(
-    (newItems: CartItem[], targetCustomerId?: string) => {
+    (newItems: CartItem[], targetCustomerId?: string, sync = true) => {
       const effectiveId = targetCustomerId !== undefined ? targetCustomerId : customerId;
 
       try {
         const key = getCartKey(effectiveId);
         localStorage.setItem(key, JSON.stringify(newItems));
+        if (sync && effectiveId) setEdit({ id: effectiveId, lines: newItems });
         if (effectiveId === customerId) setItems(newItems);
         window.dispatchEvent(new Event("shop_cart_updated"));
         return true;
@@ -78,16 +85,12 @@ export function useShopCart(customerId?: string) {
         return false;
       }
     },
-    [customerId]
+    [customerId],
   );
 
   // Hydrate server cart_snapshot items into the customer's cart using available catalog products
   const hydrateFromSnapshot = useCallback(
-    (
-      snapshot: any[],
-      catalogProducts: ShopProduct[],
-      targetCustomerId?: string
-    ) => {
+    (snapshot: any[], catalogProducts: ShopProduct[], targetCustomerId?: string) => {
       if (!Array.isArray(snapshot) || snapshot.length === 0) return;
       const effectiveId = targetCustomerId || customerId;
       const current = loadCartItems(effectiveId);
@@ -104,8 +107,9 @@ export function useShopCart(customerId?: string) {
         if (!itemId) continue;
         if (mergedMap.has(itemId)) continue;
 
-        const matchedProduct =
-          catalogProducts.find((p) => p.id === itemId || p.item_code === snap.item_code);
+        const matchedProduct = catalogProducts.find(
+          (p) => p.id === itemId || p.item_code === snap.item_code,
+        );
         if (matchedProduct && !purchaseIssue(matchedProduct, Number(snap.qty))) {
           mergedMap.set(matchedProduct.id, {
             product: matchedProduct,
@@ -115,9 +119,9 @@ export function useShopCart(customerId?: string) {
       }
 
       const merged = Array.from(mergedMap.values());
-      saveCart(merged, effectiveId);
+      saveCart(merged, effectiveId, false);
     },
-    [customerId, loadCartItems, saveCart]
+    [customerId, loadCartItems, saveCart],
   );
 
   // Sync cart state across browser tabs, windows, or storage events
@@ -136,16 +140,16 @@ export function useShopCart(customerId?: string) {
 
   const addToCart = useCallback(
     (product: ShopProduct, quantity: number = 1) => {
-      if (!Number.isSafeInteger(quantity) || quantity < 1) return false;
+      if (purchaseIssue(product, quantity)) return false;
       const currentList = loadCartItems(customerId);
       const existingIndex = currentList.findIndex((i) => i.product.id === product.id);
       const qty = (currentList[existingIndex]?.qty ?? 0) + quantity;
       if (purchaseIssue(product, qty)) return false;
       const updated = currentList.slice();
-      updated[existingIndex < 0 ? updated.length : existingIndex] = {product,qty};
+      updated[existingIndex < 0 ? updated.length : existingIndex] = { product, qty };
       return saveCart(updated);
     },
-    [customerId, loadCartItems, saveCart]
+    [customerId, loadCartItems, saveCart],
   );
 
   const updateQty = useCallback(
@@ -155,15 +159,15 @@ export function useShopCart(customerId?: string) {
         const filtered = currentList.filter((i) => i.product.id !== productId);
         saveCart(filtered);
       } else {
-        const line = currentList.find(i=>i.product.id===productId);
-        if (!line || purchaseIssue(line.product,quantity)) return;
+        const line = currentList.find((i) => i.product.id === productId);
+        if (!line || purchaseIssue(line.product, quantity)) return;
         const updated = currentList.map((i) =>
-          i.product.id === productId ? { ...i, qty: quantity } : i
+          i.product.id === productId ? { ...i, qty: quantity } : i,
         );
         saveCart(updated);
       }
     },
-    [customerId, loadCartItems, saveCart]
+    [customerId, loadCartItems, saveCart],
   );
 
   const removeFromCart = useCallback(
@@ -172,18 +176,18 @@ export function useShopCart(customerId?: string) {
       const filtered = currentList.filter((i) => i.product.id !== productId);
       saveCart(filtered);
     },
-    [customerId, loadCartItems, saveCart]
+    [customerId, loadCartItems, saveCart],
   );
 
   // Preserve lines added or edited in another tab while the order was pending.
   const removeOrderedLines = useCallback(
     (lines: { item_id: string; qty: number }[]) => {
-      const ordered = new Map(lines.map(line => [line.item_id, line.qty]));
+      const ordered = new Map(lines.map((line) => [line.item_id, line.qty]));
       const current = loadCartItems(customerId);
-      const remaining = current.filter(line => ordered.get(line.product.id) !== line.qty);
-      if (remaining.length !== current.length) saveCart(remaining);
+      const remaining = current.filter((line) => ordered.get(line.product.id) !== line.qty);
+      if (remaining.length !== current.length) saveCart(remaining, customerId, false);
     },
-    [customerId, loadCartItems, saveCart]
+    [customerId, loadCartItems, saveCart],
   );
 
   const clearCart = useCallback(() => {
@@ -193,8 +197,7 @@ export function useShopCart(customerId?: string) {
   const totalItems = items.reduce((sum, item) => sum + item.qty, 0);
 
   const subtotal = items.reduce((sum, item) => {
-    const price =
-      catalogPrice(item.product);
+    const price = catalogPrice(item.product);
     return sum + price * item.qty;
   }, 0);
 
@@ -204,6 +207,7 @@ export function useShopCart(customerId?: string) {
   }, 0);
 
   return {
+    edit,
     items,
     totalItems,
     subtotal,
@@ -216,4 +220,3 @@ export function useShopCart(customerId?: string) {
     hydrateFromSnapshot,
   };
 }
-

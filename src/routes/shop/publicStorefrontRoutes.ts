@@ -1,3 +1,6 @@
+import { rateLimit } from "express-rate-limit";
+import { visibleProduct, shopPromotionSql, cartProductSql } from "./shopCatalog.ts";
+import { catalogPrice, purchaseIssue } from "../../utils/shopPurchase.ts";
 import { shopOperationPattern, paymentInstructions } from "./shopPayment.ts";
 import { Router, type Request } from "express";
 import db, { getDbResetEpoch } from "../../db/database.ts";
@@ -8,19 +11,15 @@ import {
   generateSmartCustomerCode,
 } from "../../utils/autoCoding.ts";
 import {
-  formatDisplayPhone,
+  cartVersion, formatDisplayPhone,
   normalizeShopPhone,
   resolveAuthenticatedShopCustomer,
 } from "../../services/shopCustomerAuthService.ts";
 import { hashCommandPayload, IdempotencyConflictError, lookupCommandReceipt, storeCommandReceipt } from "../../services/production/commandReceiptService.ts";
-import { bindShopProof, extractShopCustomerToken, readGuestShopAccess, setGuestShopAccess, SHOP_GUEST_ACCESS_MS } from "./customerAuthOrdersRoutes.ts";
+import { saveCartSnapshot, readCart, bindShopProof, extractShopCustomerToken, readGuestShopAccess, setGuestShopAccess, SHOP_GUEST_ACCESS_MS } from "./customerAuthOrdersRoutes.ts";
 import { calculateDistanceByPostalCode, SHIPPING_RATE_PER_KM } from "../../utils/shippingDistance.ts";
 
 // Product list, details and cart hydration must quote the same discount.
-const shopPromotionSql = `CASE WHEN COALESCE(i.shop_availability_type, 'AUTO') != 'MAKE_TO_ORDER'
-  AND i.shop_promo_price > 0 AND i.shop_promo_price < i.unit_price THEN i.shop_promo_price ELSE 0 END`;
-
-
 type CheckoutReceipt = { response: { data: { order_id: string } }; guestAccess?: string | null };
 
 function checkoutOwner(req: Request) {
@@ -144,7 +143,7 @@ function buildPublicShowcaseData() {
       dimension: item.dimension || item.spec || "",
       spec: item.spec || item.description || "",
       category: item.category && String(item.category).trim() !== "" ? String(item.category).trim() : "Katalog Pabrik",
-      badge: item.badge || (Number(item.available_qty) > 0 ? "READY STOCK" : "MADE TO ORDER"),
+      badge: item.badge || (item.availability_type === "MAKE_TO_ORDER" ? "MADE TO ORDER" : Number(item.available_qty) > 0 ? "READY STOCK" : "STOK HABIS"),
       image_url: media.primaryUrl,
       gallery_urls: media.gallery,
       uom: item.uom || "PCS",
@@ -337,10 +336,6 @@ function buildPublicShowcaseData() {
 }
 
 export function registerPublicStorefrontRoutes(shopRouter: Router) {
-  const visibleProduct = `i.deleted_at IS NULL
-          AND ((i.type IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS')) OR (i.item_code LIKE 'FG - %' OR i.item_code LIKE 'FG-%'))
-          AND (i.type != 'MACHINE' OR i.type IS NULL) AND (i.item_code NOT LIKE 'MC - %' AND i.item_code NOT LIKE 'MC-%')
-          AND COALESCE(i.is_published_shop, 1) = 1`;
   const published = (id: string) => db.prepare(`SELECT 1 FROM items i WHERE i.id = ? AND ${visibleProduct}`).get(id);
   const syncWishlist = db.transaction((customerId: string, add: string[], remove: string[]) => {
     const save = db.prepare("INSERT OR IGNORE INTO shop_wishlist(customer_id,item_id) VALUES (?,?)");
@@ -360,6 +355,49 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       return res.status(400).json({error:"Daftar produk tidak valid."});
     }
     res.json({success:true, ids:syncWishlist(customerId,add,remove)});
+  });
+
+  const questionsPath = "/api/shop/products/:id/questions";
+  const discussionLimit = rateLimit({
+    windowMs: 60_000, limit: 10, skipFailedRequests: true, standardHeaders: true, legacyHeaders: false,
+    message: { error: "Tunggu sebentar sebelum mengirim lagi." },
+  });
+  function thread(item: string, raw: unknown): number | null | false {
+    if (raw === undefined) return null;
+    const id = Number(raw);
+    if ((typeof raw !== "string" && typeof raw !== "number") || !Number.isSafeInteger(id) || id < 1) return false;
+    return db.prepare("SELECT 1 FROM shop_product_questions WHERE item_id=? AND id=? AND question_id IS NULL")
+      .get(item,id) ? id : false;
+  }
+
+  shopRouter.get(questionsPath, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const { id } = req.params;
+    const parent = thread(id, req.query.question_id);
+    if (!published(id) || parent === false) return res.status(404).json({ error: "Diskusi tidak tersedia." });
+    const before = Number(req.query.before ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(before) || before < 1) return res.status(400).json({ error: "Halaman tidak valid." });
+    const rows = db.prepare(`SELECT q.id, q.body, q.created_at,
+        (SELECT COUNT(*) FROM shop_product_questions a WHERE a.item_id=q.item_id AND a.question_id=q.id) AS replies
+      FROM shop_product_questions q WHERE q.item_id=? AND q.question_id IS ? AND q.id < ?
+      ORDER BY q.id DESC LIMIT 11`).all(id, parent, before);
+    res.json({ success: true, data: rows.slice(0,10), more: rows.length > 10 });
+  });
+
+  shopRouter.post(questionsPath, discussionLimit, (req, res) => {
+    const { id } = req.params;
+    const parent = thread(id, req.body?.question_id);
+    if (!published(id) || parent === false) return res.status(404).json({ error: "Diskusi tidak tersedia." });
+    const { customerId } = checkoutOwner(req);
+    if (parent === null && !customerId) return res.status(401).json({ error: "Masuk untuk bertanya." });
+    const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    if (!body || body.length > 500 || body.includes("\0")) return res.status(400).json({ error: "Isi 1–500 karakter." });
+    db.prepare(`INSERT INTO shop_product_questions (item_id,question_id,customer_id,body)
+      VALUES (?,?,?,?) ON CONFLICT DO NOTHING`).run(id, parent, customerId, body);
+    const counts = parent === null ? {} : db.prepare(
+      "SELECT COUNT(*) AS replies FROM shop_product_questions WHERE item_id=? AND question_id=?"
+    ).get(id,parent) as { replies: number };
+    res.json({ success: true, ...counts });
   });
 
   shopRouter.get("/api/shop/products/:id/reviews", (req, res) => {
@@ -766,7 +804,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
       const displayedPrices = new Map<string,number>();
       for (const line of items) {
         const itemId = String(line?.item_id || "").trim();
-        const qty = Number(line?.qty);
+        const qty = line?.qty;
         const combinedQty = (aggregatedLines.get(itemId) || 0) + qty;
         if (!itemId || qty <= 0 || !Number.isSafeInteger(qty) || !Number.isSafeInteger(combinedQty)) {
           return res.status(400).json({
@@ -774,7 +812,11 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
             error: "All item quantities must be positive whole numbers.",
           });
         }
-        if(line.expected_unit_price != null) displayedPrices.set(itemId,line.expected_unit_price);
+        if (line.expected_unit_price != null) {
+          if (displayedPrices.has(itemId) && displayedPrices.get(itemId) !== line.expected_unit_price)
+            return res.status(400).json({error:"Harga produk yang sama tidak konsisten."});
+          displayedPrices.set(itemId,line.expected_unit_price);
+        }
         aggregatedLines.set(itemId, combinedQty);
       }
 
@@ -832,18 +874,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
 
         if (previewId && !db.prepare("DELETE FROM domain_command_receipts WHERE command_key=? AND command_type='SHOP_PREVIEW'").run(previewKey(previewId)).changes)
           throw new IdempotencyConflictError("Checkout already used");
-        const itemLookupStmt = db.prepare(`
-          SELECT id, item_code, name, uom, unit_price, shop_promo_price, shop_weight_kg,
-                 shop_availability_type, shop_moq
-          FROM items
-          WHERE id = ? AND deleted_at IS NULL
-            AND COALESCE(is_published_shop, 1) = 1
-            AND (type IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS') OR item_code LIKE 'FG - %' OR item_code LIKE 'FG-%')
-            AND (type != 'MACHINE' OR type IS NULL) AND (item_code NOT LIKE 'MC - %' AND item_code NOT LIKE 'MC-%')
-        `);
-        const invLookupStmt = db.prepare(
-          "SELECT COALESCE(available_qty, 0) as avail FROM inventory WHERE item_id = ?"
-        );
+        const itemLookupStmt = db.prepare(cartProductSql);
         const atomicReserveStmt = db.prepare(`
           UPDATE inventory
           SET reserved_qty = COALESCE(reserved_qty, 0) + ?,
@@ -858,25 +889,16 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           if (!itemRow) {
             throw new Error(`CHECKOUT_VALIDATION:Item with ID ${itemId} was not found.`);
           }
-          if (qty < Math.max(1, Number(itemRow.shop_moq) || 1)) {
-            throw new Error(`CHECKOUT_VALIDATION:Jumlah minimum produk [${itemRow.name}] belum terpenuhi.`);
-          }
-
-          if (itemRow.shop_availability_type === "MAKE_TO_ORDER" || !itemRow.uom?.trim() || !(itemRow.unit_price > 0))
-            throw new Error("CHECKOUT_VALIDATION:Produk khusus hanya tersedia melalui Kirim Inquiry.");
-          const available = Number((invLookupStmt.get(itemRow.id) as {avail:number}|undefined)?.avail ?? 0);
-          if (available < qty || (!previewing && atomicReserveStmt.run(qty,qty,qty,qty,itemRow.id,qty).changes !== 1))
-            throw new Error(`CHECKOUT_VALIDATION:Stok tidak mencukupi untuk [${itemRow.name}]. Tersedia: ${available}, Diminta: ${qty}.`);
-
-          const effectivePrice =
-            Number(itemRow.shop_promo_price) > 0 && Number(itemRow.shop_promo_price) < Number(itemRow.unit_price)
-              ? itemRow.shop_promo_price : itemRow.unit_price;
-          if (!(Number(effectivePrice) > 0)) {
-            throw new Error(`CHECKOUT_VALIDATION:[${itemRow.name}] dijual lewat penawaran. Ajukan RFQ untuk mendapatkan harga.`);
-          }
+          const issue = purchaseIssue(itemRow, qty);
+          if (issue) throw new Error("CHECKOUT_VALIDATION:" + issue);
+          if (!previewing && atomicReserveStmt.run(qty, qty, qty, qty, itemRow.id, qty).changes !== 1)
+            throw new Error("CHECKOUT_VALIDATION:Stok berubah. Tinjau ulang pesanan.");
+          const effectivePrice = catalogPrice(itemRow);
           if((expectedPrices && expectedPrices[resolvedItems.length] !== effectivePrice) || (displayedPrices.has(itemId) && displayedPrices.get(itemId)!==effectivePrice))
             throw new Error("CHECKOUT_VALIDATION:Harga berubah. Tinjau ulang pesanan.");
           const lineTotal = effectivePrice * qty;
+          if (!Number.isSafeInteger(subtotal + lineTotal))
+            throw new Error("CHECKOUT_VALIDATION:Nilai pesanan tidak valid.");
           const weight = (itemRow.shop_weight_kg || 2.5) * qty;
 
           subtotal += lineTotal;
@@ -1110,6 +1132,14 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           );
         }
 
+        // Only consume unchanged lines in the authenticated buyer's saved draft.
+        let cartUpdate = {};
+        if (activeShopCustomerId && authSession?.leadRow?.id) {
+          const draft = readCart(authSession.leadRow.cart_snapshot);
+          const remaining = draft.filter(row => aggregatedLines.get(row.item_id) !== row.qty);
+          cartUpdate = {cart_version:cartVersion(remaining),cart_snapshot:remaining};
+          if (remaining.length !== draft.length) saveCartSnapshot(authSession.leadRow.id, remaining);
+        }
         try {
           if (activeShopCustomerId) {
             db.prepare(`
@@ -1117,9 +1147,6 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
               SET status = 'CONVERTED',
                   converted_order_id = ?,
                   customer_id = COALESCE(?, customer_id),
-                  cart_snapshot = '[]',
-                  cart_total_value = 0,
-                  cart_total_items = 0,
                   last_active_at = ?
               WHERE shop_customer_id = ?
             `).run(
@@ -1136,9 +1163,6 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
                   customer_id = COALESCE(?, customer_id),
                   phone = COALESCE(NULLIF(?, ''), phone),
                   customer_name = COALESCE(NULLIF(?, ''), customer_name),
-                  cart_snapshot = '[]',
-                  cart_total_value = 0,
-                  cart_total_items = 0,
                   last_active_at = ?
               WHERE (LOWER(email) = ? AND email IS NOT NULL AND email != '')
                  OR (phone = ? AND phone IS NOT NULL AND phone != '')
@@ -1150,6 +1174,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         const response = {
           success: true,
           data: {
+            ...cartUpdate,
             order_id: orderId,
             order_number: orderNumber,
             subtotal,

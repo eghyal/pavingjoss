@@ -1,11 +1,12 @@
-import { inquiryOnly, purchaseIssue } from "@/utils/shopPurchase";
+import { Modal } from "@/shared/ui/Modal";
+import { ShopHighlights } from "../components/shop/ShopHighlights";
+import { MobileCatalogFilters, type PriceRange } from "../components/shop/MobileCatalogFilters";
+import { catalogPrice, inquiryOnly, purchaseIssue } from "@/utils/shopPurchase";
 import { ShopEmpty } from "../components/shop/ShopEmpty";
-import { QuickMenu, CategoryRail, ShopGuide } from "../components/shop/MobileShopExperience";
+import { QuickMenu, ShopGuide } from "../components/shop/MobileShopExperience";
 import { MobileSocialShopFeed } from "../components/shop/MobileSocialShopFeed";
 import { ShopMobileBottomNav, type ShopMobileTab } from "../components/shop/ShopMobileBottomNav";
 import {
-  Maximize,
-  ListFilter,
   UserRound,
   Heart,
   LayoutGrid,
@@ -23,6 +24,7 @@ import {
   usePublicCmsConfig,
   usePublicScene,
 } from "@/shared/layouts/PublicLayout";
+import { ShopBundles } from "../components/shop/ShopBundles";
 import { ProductCard } from "@/features/public/components/shop/ProductCard";
 import { ProductDetailModal } from "@/features/public/components/shop/ProductDetailModal";
 import { CartDrawer } from "@/features/public/components/shop/CartDrawer";
@@ -46,7 +48,6 @@ import {
   RefreshCw,
   ArrowRight,
   FileText,
-  Package,
   HelpCircle,
 } from "lucide-react";
 import { useToast } from "@/shared/contexts/ToastContext";
@@ -80,7 +81,6 @@ export default function Shop() {
   const { showToast } = useToast();
   const { refreshScrollTrigger } = useSmoothScroll();
   const shopHeroRef = useRef<HTMLElement | null>(null);
-  const bundlesGridRef = useRef<HTMLDivElement | null>(null);
   const productsGridRef = useRef<HTMLDivElement | null>(null);
   const infoSectionsRef = useRef<HTMLElement | null>(null);
 
@@ -102,7 +102,7 @@ export default function Shop() {
   });
 
   const {
-    items: cartItems,
+    edit,items: cartItems,
     totalItems,
     subtotal,
     totalWeightKg,
@@ -119,8 +119,8 @@ export default function Shop() {
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 767px)").matches);
-  const [bundlesOpen, setBundlesOpen] = useState(false);
-  const [tab, setTab] = useState<ShopMobileTab>("HOME");
+  const [discussions,setDiscussions] = useState(() => new URLSearchParams(window.location.search).get("view")==="discussions");
+  const [tab, setTab] = useState<ShopMobileTab>(discussions?"CATALOG":"HOME");
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
@@ -130,7 +130,12 @@ export default function Shop() {
   const [mode, setMode] = useState<CatalogMode>("grid");
   const [savedOnly, setSavedOnly] = useState(false);
   const wishlist = useWishlist(customer?.shop_customer_id || customer?.id);
-  const shown = savedOnly ? products.filter((p) => wishlist.ids.includes(p.id)) : products;
+  const [range,setRange] = useState<PriceRange>({});
+  const shown = savedOnly ? products.filter((p) => wishlist.ids.includes(p.id))
+    : mobile && (range.min != null || range.max != null) ? products.filter(p => {
+      const price=catalogPrice(p);
+      return !inquiryOnly(p) && price>0 && price >= (range.min??0) && price <= (range.max??Infinity);
+    }) : products;
   const [sortBy, setSortBy] = useState<string>("popular");
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -289,39 +294,48 @@ export default function Shop() {
     return () => ordersRequest.current?.abort();
   }, [customer?.id, customer?.email, customer?.phone]);
 
-  // Sync cart updates to server if customer is authenticated
-  const syncCustomerCart = async (customerId: string, updatedItems: any[]) => {
-    if (!customerId) return;
-    try {
-      await fetch("/api/shop/customer-cart-sync", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Requested-With": "XMLHttpRequest",
-        },
-        body: JSON.stringify({
-          cart_items: updatedItems,
-        }),
-      });
-    } catch (err) {
-      console.warn("Background cart sync note:", err);
-    }
-  };
+  // Restore from a verified session once the catalog has loaded. Never
+  // re-apply a snapshot after a deliberate removal in the same session.
+  const restoredFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!customer?.id) { restoredFor.current = null; return; }
+    if (!customer.cart_version || !products.length || restoredFor.current === customer.id) return;
+    restoredFor.current = customer.id;
+    if (!cartItems.length && edit?.id !== customer.id)
+      hydrateFromSnapshot(customer.cart_snapshot, products, customer.id);
+  }, [customer, products, cartItems.length, edit, hydrateFromSnapshot]);
 
-  const isInitialCartSyncMount = useRef(true);
+  // Serialize only explicit edits. Mounting a tab must never clear a remote draft.
+  const draft = useRef({id:"", version:"", queue:Promise.resolve()});
+  useEffect(() => {
+    const session = {id:customer?.id, version:customer?.cart_version, queue:Promise.resolve()};
+    draft.current = session;
+    return () => { session.id = ""; };
+  }, [customer?.id, customer?.cart_version]);
 
   useEffect(() => {
-    if (isInitialCartSyncMount.current) {
-      isInitialCartSyncMount.current = false;
-      return;
-    }
-    if (!customer?.id) return;
-    const timer = setTimeout(() => {
-      syncCustomerCart(customer.id, cartItems);
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [cartItems, customer?.id]);
+    if (!edit || edit.id !== customer?.id) return;
+    const session = draft.current;
+    session.queue = session.queue.then(async () => {
+      if (session.id !== edit.id || !session.version) return;
+      try {
+        const response = await fetch("/api/shop/customer-cart-sync", {
+          method:"POST", credentials:"include",
+          headers:{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"},
+          body:JSON.stringify({
+            customer_id:edit.id, cart_version:session.version,
+            cart_items:edit.lines.map(({product,qty})=>({item_id:product.id,qty})),
+          }),
+        });
+        const result = await response.json();
+        if (!session.id) return;
+        if (response.ok && result.cart_version) session.version=result.cart_version;
+        else showToast(result.error || "Draf hanya tersimpan di perangkat.", "error");
+      } catch {
+        if(session.id) showToast("Keranjang tersimpan di perangkat. Sinkronisasi belum berhasil.", "info");
+      }
+    });
+  }, [edit]);
 
   const isInitialSearchMount = useRef(true);
   const fetchProductsRef = useRef<((opts?: { forceRefresh?: boolean }) => Promise<void>) | null>(
@@ -491,7 +505,7 @@ export default function Shop() {
         handleOpenRfqModal(product);
         return false;
       }
-      const issue = purchaseIssue(product,qty + (cartItems.find(line=>line.product.id===product.id)?.qty ?? 0));
+      const issue = purchaseIssue(product,qty) || purchaseIssue(product,qty + (cartItems.find(line=>line.product.id===product.id)?.qty ?? 0));
       if (issue || !addToCart(product,qty)) {
         showToast(issue || "Keranjang berubah atau tidak dapat disimpan. Periksa kembali.", "error");
         return false;
@@ -504,12 +518,14 @@ export default function Shop() {
 
   const handleInstantBuy = useCallback(
     (product: ShopProduct, qty: number) => {
+      const issue = cartItems.map(line=>purchaseIssue(line.product,line.qty)).find(Boolean);
+      if(issue) { showToast(issue,"error"); return false; }
       if(!handleAddToCart(product,qty)) return false;
       setIsCartOpen(false);
       setIsCheckoutOpen(true);
       return true;
     },
-    [handleAddToCart],
+    [handleAddToCart,cartItems,showToast],
   );
 
   const promoProducts = useMemo(
@@ -527,7 +543,7 @@ export default function Shop() {
 
   const handleAddPromoItem = useCallback(
     (promoProduct: ShopProduct) => handleAddToCart(promoProduct, Math.max(1,promoProduct.moq || 1)),
-    [handleAddToCart],
+    [handleAddToCart,cartItems,showToast],
   );
 
   const handleAuthSuccess = (newCustomer: any) => {
@@ -541,6 +557,7 @@ export default function Shop() {
       newCustomer.cart_snapshot.length > 0 &&
       products.length > 0
     ) {
+      restoredFor.current = newCustomer.id;
       hydrateFromSnapshot(newCustomer.cart_snapshot, products, newCustomer.id);
     }
 
@@ -560,7 +577,7 @@ export default function Shop() {
       ) {
         handleInstantBuy(pendingAuthAction.product,pendingAuthAction.qty || 1);
       } else if (pendingAuthAction.product) {
-        addToCart(pendingAuthAction.product, pendingAuthAction.qty || 1);
+        handleAddToCart(pendingAuthAction.product, pendingAuthAction.qty || 1);
       }
       setPendingAuthAction(null);
     }
@@ -600,6 +617,7 @@ export default function Shop() {
       fetchCustomerOrders(customer);
       return;
     }
+    if (orderData.cart_version) draft.current.version=orderData.cart_version;
     setLastPlacedOrder(orderData);
     removeOrderedLines(orderData.items ?? []);
     fetchCustomerOrders(customer);
@@ -717,14 +735,9 @@ export default function Shop() {
     { scope: shopHeroRef },
   );
 
-  useStaggerBatch(bundlesGridRef, {
-    selector: "[data-gsap-card]",
-    deps: [mobile, tab, bundlesOpen, shopCms.show_bundles, shopCms.bundles?.length],
-  });
-
   useStaggerBatch(productsGridRef, {
     selector: "[data-gsap-card]",
-    deps: [mobile, tab, isLoading, shown.length, selectedCategory, sortBy, mode, savedOnly],
+    deps: [mobile, tab, discussions, isLoading, shown.length, selectedCategory, sortBy, mode, savedOnly],
   });
 
   useStaggerBatch(infoSectionsRef, {
@@ -732,18 +745,40 @@ export default function Shop() {
     deps: [mobile, tab, shopCms.show_info_sections, shopCms.fleets?.length, shopCms.faqs?.length],
   });
 
+  function leaveDiscussions(){
+    setDiscussions(false);
+    const url=new URL(window.location.href);
+    url.searchParams.delete("view");
+    window.history.replaceState(window.history.state,"",url);
+  }
+
   function navigateShop(next: ShopMobileTab) {
+    if(next !== "CATALOG" && discussions) leaveDiscussions();
     if (next === tab) return;
     if (next === "HOME") {
       setSearchQuery("");
       setSelectedCategory("ALL");
       setSavedOnly(false);
       setSortBy("popular");
+      setRange({});
     }
     if (next === "ORDERS" && customer) void fetchCustomerOrders(customer);
     setTab(next);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
+  const discussionPanel = selectedProduct && (
+    <ProductReviews
+      key={selectedProduct.id + "-" + customer?.id}
+      id={selectedProduct.id}
+      standalone={discussions}
+      signedIn={!!customer}
+      login={() => {
+        setSelectedProduct(null);
+        setIsAuthModalOpen(true);
+      }}
+      refresh={() => void fetchProductsRef.current?.({ forceRefresh: true })}
+    />
+  );
   const catalogVisible = !mobile || tab === "CATALOG";
   return (
     <div
@@ -764,7 +799,7 @@ export default function Shop() {
         />
       )}
 
-      {mobile && <ShopGuide navigate={navigateShop} />}
+      {mobile && !discussions && <ShopGuide navigate={navigateShop} />}
       <ShopHeader
         mobile={mobile}
         onWishlist={
@@ -802,7 +837,7 @@ export default function Shop() {
         </button>
       )}
       {mobile && tab === "HOME" && (
-        <QuickMenu catalog={() => navigateShop("CATALOG")} inquiry={() => handleOpenRfqModal(null)}>
+        <QuickMenu highlights={<ShopHighlights products={products} messages={shopCms.home_messages} open={handleViewDetail} catalog={() => navigateShop("CATALOG")} />} catalog={() => navigateShop("CATALOG")} inquiry={() => handleOpenRfqModal(null)}>
           <MobileSocialShopFeed
             products={products}
             isLoading={isLoading}
@@ -921,9 +956,13 @@ export default function Shop() {
 
       {/* Main Catalog Viewport */}
       {catalogVisible && (
-        <main className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 flex-1 w-full pb-28 md:pb-12">
+        <main className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 flex-1 w-full pb-28 md:pb-12 flex flex-col">
+          {discussions && <div className="flex items-center justify-between gap-3 mb-4">
+            <div><h1 className="font-bold text-lg">Ulasan &amp; FAQ</h1><p className="text-sm text-stone-600">Pilih produk untuk membuka diskusi publik.</p></div>
+            <button type="button" className="text-red-700 min-h-11 text-sm font-semibold" onClick={leaveDiscussions}>Belanja</button>
+          </div>}
           {/* Campaign Promo Banner (CMS Controlled & Harmonized with Scene Palette) */}
-          {!mobile && shopCms.promo_banner_enabled && (
+          {!discussions && !mobile && shopCms.promo_banner_enabled && (
             <div
               className={`mb-6 sm:mb-8 rounded-2xl bg-gradient-to-r ${promoBannerThemeClasses} p-5 sm:p-7 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-5`}
               style={
@@ -968,94 +1007,11 @@ export default function Shop() {
           )}
 
           {/* Curated Project Bundles Section (CMS Controlled) */}
-          {(!mobile || (!searchQuery.trim() && !savedOnly)) &&
+          {!discussions && (!mobile || (!searchQuery.trim() && !savedOnly)) &&
             shopCms.show_bundles &&
             Array.isArray(shopCms.bundles) &&
             shopCms.bundles.length > 0 && (
-              <section className="mb-3 md:mb-10">
-                {mobile && (
-                  <button
-                    type="button"
-                    className="flex items-center gap-2 justify-between text-left text-sm font-bold min-h-11 w-full rounded-xl border border-stone-200 bg-white px-3"
-                    aria-controls="shop-bundles"
-                    aria-expanded={bundlesOpen}
-                    onClick={() => setBundlesOpen(!bundlesOpen)}
-                  >
-                    Paket bundling ({shopCms.bundles.length})
-                    <ChevronDown
-                      aria-hidden
-                      className={`motion-safe:transition-transform ${bundlesOpen ? "rotate-180" : ""}`}
-                      size={16}
-                    />
-                  </button>
-                )}
-                <div id="shop-bundles" hidden={mobile && !bundlesOpen} className="pt-3 md:pt-0">
-                  <div className="hidden md:flex md:flex-row md:items-end justify-between gap-2 mb-4">
-                    <div>
-                      <h2 className="text-base sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
-                        <Package className="w-5 h-5 text-[#b02524]" />
-                        <span>{shopCms.bundles_section_title}</span>
-                      </h2>
-                      <p className="text-xs text-stone-500 mt-0.5">
-                        {shopCms.bundles_section_subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div
-                    ref={bundlesGridRef}
-                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
-                  >
-                    {shopCms.bundles.map((bundle, idx) => (
-                      <div
-                        key={bundle.id || idx}
-                        data-gsap-card
-                        className="flex min-w-0 flex-col gap-4 rounded-[20px] border border-stone-200 bg-white p-5 wrap-anywhere"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-stone-600">
-                          <span>{bundle.area_coverage}</span>
-                          {bundle.saving_badge && (
-                            <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-[#b02524]">
-                              {bundle.saving_badge}
-                            </span>
-                          )}
-                        </div>
-                        <div>
-                          <h3 className="text-xl font-extrabold tracking-tight leading-tight text-stone-900">
-                            {bundle.name}
-                          </h3>
-                          <p className="mt-1.5 text-sm leading-relaxed text-stone-600">
-                            {bundle.target_use}
-                          </p>
-                        </div>
-                        {bundle.items_summary && (
-                          <div className="border-t border-stone-100 pt-4">
-                            <p className="text-sm font-bold text-stone-800">Isi paket</p>
-                            <p className="mt-1 text-sm leading-relaxed text-stone-600">
-                              {bundle.items_summary}
-                            </p>
-                          </div>
-                        )}
-                        <div className="mt-auto border-t border-stone-100 pt-4">
-                          <p className="text-sm text-stone-500">Estimasi per paket</p>
-                          <p className="mt-1 text-xl font-extrabold tabular-nums text-[#b02524]">
-                            {bundle.bundle_price > 0
-                              ? formatIDR(bundle.bundle_price)
-                              : "Hubungi tim penjualan"}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectBundleForRfq(bundle)}
-                            className="mt-4 inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#b02524] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-[#961f1e]"
-                          >
-                            Ajukan penawaran <ArrowRight size={17} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </section>
+              <ShopBundles cms={shopCms} onInquiry={handleSelectBundleForRfq} />
             )}
           {/* Controls Bar: Categories & Sorting */}
           <div className="shop-catalog-filters flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5 sm:gap-4 pb-4 sm:pb-6 border-b border-stone-200/80 mb-6 sm:mb-8">
@@ -1072,9 +1028,9 @@ export default function Shop() {
               </div>
             )}
             {mobile ? (
-              <CategoryRail
+              <MobileCatalogFilters range={range} setRange={setRange} sort={sortBy} setSort={setSortBy}
                 categories={categories}
-                selected={selectedCategory}
+                category={selectedCategory}
                 choose={(name) => {
                   setSelectedCategory(name);
                   trackFilter("Kategori Produk", name, "SHOP");
@@ -1108,25 +1064,13 @@ export default function Shop() {
               </div>
             )}
             {/* Sort Selector & Product Count */}
-            <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
+            {!mobile && (<div className="flex flex-wrap items-center justify-between md:justify-end gap-3 w-full md:w-auto md:max-w-[70%] shrink-0">
               <span className="hidden md:inline text-xs font-medium text-stone-500">
                 Menampilkan{" "}
                 <KpiCounter value={shown.length} className="font-bold font-mono text-stone-900" />{" "}
                 Produk
               </span>
-
-              {mobile && (
-                <button
-                  className="size-11 grid place-items-center"
-                  aria-pressed={mode === "feed"}
-                  aria-label="Lihat produk layar penuh"
-                  onClick={() => setMode(mode === "feed" ? "grid" : "feed")}
-                >
-                  <Maximize size={17} />
-                </button>
-              )}
               <div className="relative flex items-center ml-auto">
-                {mobile && <ListFilter size={20} className="absolute left-1 pointer-events-none" />}
                 <Filter className="hidden md:block w-3.5 h-3.5 text-stone-400 absolute left-3 pointer-events-none" />
                 <select
                   value={sortBy}
@@ -1158,19 +1102,19 @@ export default function Shop() {
                 <span className="tracking-tight">Kirim Inquiry</span>
                 <ArrowRight className="w-3.5 h-3.5 opacity-70 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0" />
               </button>
-            </div>
+            </div>)}
           </div>
 
           <div className="mb-4 flex items-center flex-wrap gap-2">
             {mobile && (
               <>
                 <span className="text-sm font-bold">{shown.length} produk</span>
-                <button
+                {!discussions && shown.length>0 && <button
                   className="text-sm font-semibold text-[#b02524] ml-auto px-1 min-h-11"
                   onClick={() => handleOpenRfqModal(null)}
                 >
                   Kirim Inquiry
-                </button>
+                </button>}
               </>
             )}
             {(
@@ -1243,10 +1187,10 @@ export default function Shop() {
               </button>
             </div>
           ) : !shown.length ? (
-            <ShopEmpty title={savedOnly?"Belum ada favorit":searchQuery?"Produk tidak ditemukan":"Belum ada produk"}
+            <div className="flex-1 grid place-items-center"><ShopEmpty title={savedOnly?"Belum ada favorit":searchQuery?"Produk tidak ditemukan":"Belum ada produk"}
               detail={savedOnly?"Ketuk hati untuk menyimpan produk.":"Coba kata kunci atau kategori lain."}
               catalog={savedOnly?()=>{setSavedOnly(false);setSearchQuery("");setSelectedCategory("ALL");}:undefined}
-              inquiry={()=>handleOpenRfqModal(null)} />
+              inquiry={()=>handleOpenRfqModal(null)} /></div>
           ) : (
             <div
               ref={productsGridRef}
@@ -1254,7 +1198,7 @@ export default function Shop() {
               data-lenis-prevent={mode === "feed" ? true : undefined}
               className={
                 mode === "grid"
-                  ? "grid grid-cols-2 min-[348px]:grid-cols-3 gap-2.5 md:gap-5"
+                  ? "grid grid-cols-2 sm:grid-cols-3 gap-3 md:gap-5"
                   : mode === "list"
                     ? "grid gap-3"
                     : "mx-auto max-w-lg h-[75svh] min-h-80 snap-y snap-mandatory overflow-y-auto"
@@ -1263,10 +1207,11 @@ export default function Shop() {
               {shown.map((product) => (
                 <div
                   key={product.id}
-                  data-gsap-card={mode === "feed" ? undefined : true}
+                  data-gsap-card={discussions || mode === "feed" ? undefined : true}
                   className={mode === "feed" ? "snap-start snap-always h-full pb-3" : "h-full"}
                 >
                   <ProductCard
+                    discussionOnly={discussions}
                     mode={mode}
                     saved={wishlist.ids.includes(product.id)}
                     pending={wishlist.pending}
@@ -1281,7 +1226,7 @@ export default function Shop() {
           )}
 
           {/* Delivery Fleet Guide, Quality Guarantees & FAQ Section (CMS Controlled) */}
-          {!mobile && shopCms.show_info_sections && (
+          {!discussions && !mobile && shopCms.show_info_sections && (
             <section
               ref={infoSectionsRef}
               className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10"
@@ -1415,12 +1360,17 @@ export default function Shop() {
       />
 
       {/* Product Detail Modal */}
-      <ProductDetailModal
+      {discussions ? (
+        <Modal isOpen={!!selectedProduct} title={selectedProduct?.name} maxWidth="lg" onClose={()=>setSelectedProduct(null)}>
+          {discussionPanel}
+        </Modal>
+      ) : <ProductDetailModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
         onInstantBuy={handleInstantBuy}
-        onOpenContactSales={(p) => {
+        onOpenContactSales={(p, qty) => {
+          setRfqPrefill({qty:String(qty)});
           setSelectedProduct(null);
           handleOpenRfqModal(p);
         }}
@@ -1441,19 +1391,10 @@ export default function Shop() {
                 ? "Hapus dari wishlist"
                 : "Simpan ke wishlist"}
             </button>
-            <ProductReviews
-              key={selectedProduct.id + "-" + customer?.id}
-              id={selectedProduct.id}
-              signedIn={!!customer}
-              login={() => {
-                setSelectedProduct(null);
-                setIsAuthModalOpen(true);
-              }}
-              refresh={() => void fetchProductsRef.current?.({ forceRefresh: true })}
-            />
+            {discussionPanel}
           </>
         )}
-      </ProductDetailModal>
+      </ProductDetailModal>}
 
       {/* Checkout Modal */}
       <CheckoutModal

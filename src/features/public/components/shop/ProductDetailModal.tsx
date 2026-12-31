@@ -11,7 +11,7 @@ interface ProductDetailModalProps {
   onClose: () => void;
   onAddToCart: (product: ShopProduct, qty: number) => boolean;
   onInstantBuy: (product: ShopProduct, qty: number) => boolean;
-  onOpenContactSales?: (product: ShopProduct) => void;
+  onOpenContactSales?: (product: ShopProduct, qty: number) => void;
 }
 
 export function ProductDetailModal({
@@ -412,7 +412,7 @@ export function ProductDetailModal({
                   type="button"
                   onClick={() => {
                     if (onOpenContactSales) {
-                      onOpenContactSales(product);
+                      onOpenContactSales(product, Math.max(1,qty));
                     } else {
                       handleAdd();
                     }

@@ -130,6 +130,7 @@ export interface ShopFaqItem {
 }
 
 export interface ShopCmsConfig {
+  home_messages: string[];
   // Top Announcement & Header
   announcement_enabled: boolean;
   announcement_badge: string;
@@ -458,6 +459,7 @@ export const DEFAULT_PUBLIC_CMS: PublicCmsConfig = {
 };
 
 export const DEFAULT_SHOP_CMS: ShopCmsConfig = {
+  home_messages: ["Paving Joss, Spesialis Jangka Panjang", "Rawat paving dengan sapu berbulu kaku", "Hitung luas sebelum memesan paving"],
   announcement_enabled: true,
   announcement_badge: "INFO PABRIK",
   announcement_text:
@@ -635,6 +637,10 @@ export function mergeShopCms(raw?: Partial<ShopCmsConfig> | null): ShopCmsConfig
   return {
     ...DEFAULT_SHOP_CMS,
     ...raw,
+    home_messages: DEFAULT_SHOP_CMS.home_messages.map((fallback, i) => {
+      const value = Array.isArray(raw.home_messages) ? raw.home_messages[i] : null;
+      return typeof value === "string" && value.trim() ? value.trim().slice(0, 48) : fallback;
+    }),
     bundles:
       Array.isArray(raw.bundles)
         ? raw.bundles

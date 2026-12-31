@@ -294,7 +294,8 @@ export function CheckoutModal({
             customer_name: formData.customer_name.trim() || customer.customer_name,
             phone: formData.customer_phone.trim() || customer.phone,
             email: formData.customer_email?.trim() || customer.email,
-            cart_snapshot: [],
+            cart_snapshot: order.cart_snapshot ?? [],
+            cart_version: order.cart_version ?? customer.cart_version,
           };
           localStorage.setItem(
             "shop_customer_session_v1",
@@ -701,7 +702,7 @@ export function CheckoutModal({
               {/* Items Mini List */}
               <div className="max-h-56 overflow-y-auto space-y-2 pr-1 scrollbar-thin">
                 {items.map(({ product, qty }) => {
-                  const effectivePrice = product.promo_price > 0 ? product.promo_price : product.unit_price;
+                  const effectivePrice = catalogPrice(product);
                   return (
                     <div key={product.id} className="p-3 bg-stone-50/60 hover:bg-stone-50 rounded-xl border border-stone-100 flex items-center justify-between gap-3 transition-colors">
                       <div className="min-w-0 flex-1">

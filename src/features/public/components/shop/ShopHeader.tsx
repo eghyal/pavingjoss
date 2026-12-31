@@ -1,4 +1,3 @@
-import { ShopMark } from "./MobileShopExperience";
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ShoppingBag, Heart, Search, Package, ArrowLeft, X, LogOut } from "lucide-react";
@@ -60,7 +59,7 @@ export function ShopHeader({
                 onClick={handleBack}
                 className="flex items-center gap-2 font-extrabold text-[clamp(12px,4vw,16px)] mr-auto whitespace-nowrap"
               >
-                <ShopMark />
+                <img src="/logo.png" alt="" width={30} height={30} />
                 Paving Joss
               </button>
               <button

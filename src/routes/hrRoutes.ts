@@ -1,3 +1,4 @@
+import { visibleProduct } from "./shop/shopCatalog.ts";
 import { shopOperationPattern } from "./shop/shopPayment.ts";
 import { extractShopCustomerToken } from "./shop/customerAuthOrdersRoutes.ts";
 import { resolveAuthenticatedShopCustomer } from "../services/shopCustomerAuthService.ts";
@@ -548,11 +549,12 @@ export const hrRouter = Router();
         const cleanEmail = email ? String(email).trim() : "";
         const cleanLocation = project_location ? String(project_location).trim() : "Jawa Timur";
         const requestedQty = Number(qty);
-        if (!cleanName || !(cleanEmail || cleanPhone) || !Number.isSafeInteger(requestedQty) || requestedQty < 1) {
+        if (typeof qty === "boolean" || !cleanName || !(cleanEmail || cleanPhone) || !Number.isSafeInteger(requestedQty) || requestedQty < 1) {
           return res.status(400).json({error:"Lengkapi kontak dan jumlah bulat positif."});
         }
         const fromShop = source_module === "SHOP" || source_module === "SHOP_STOREFRONT";
-        if (fromShop && (!project_location?.trim() || (!package_id && !item_id && (!item_name?.trim() || !uom?.trim()))))
+        const filled = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+        if (fromShop && (!filled(project_location) || (!package_id && !item_id && (!filled(item_name) || !filled(uom)))))
           return res.status(400).json({error:"Lengkapi material khusus, satuan dan lokasi."});
         const operation = req.get("Idempotency-Key")?.toLowerCase();
         const token = extractShopCustomerToken(req);
@@ -582,18 +584,22 @@ export const hrRouter = Router();
             return res.status(409).json({ error: "Periksa kembali harga dan jumlah paket di katalog." });
           }
         }
-        // Lookup item if item_id provided
-        let resolvedItem: any = null;
-        if (item_id) {
-          resolvedItem = db
-            .prepare("SELECT * FROM items WHERE id = ? OR item_code = ? LIMIT 1")
-            .get(item_id, item_id) as any;
-        }
-
-        if (item_id && (!resolvedItem || resolvedItem.deleted_at ||
-            resolvedItem.is_published_shop !== 1 ||
+        // A catalog SKU belongs here only when ERP designates it for quotation.
+        const linked = item_id ?? (!bundle ? item_code : null);
+        const resolvedItem = linked && filled(linked) ? db.prepare(
+          `SELECT i.* FROM items i WHERE ${visibleProduct} AND (i.id = ? OR i.item_code = ?)
+           ORDER BY (i.id = ?) DESC LIMIT 1`
+        ).get(linked,linked,linked) as any : null;
+        if (linked && (!resolvedItem ||
             (resolvedItem.shop_availability_type !== "MAKE_TO_ORDER" && Number(resolvedItem.unit_price) > 0))) {
           return res.status(400).json({error:"Gunakan keranjang untuk produk katalog. Jelaskan kebutuhan khusus tanpa SKU."});
+        }
+        if (fromShop && !bundle && !resolvedItem && !filled(notes) && db.prepare(
+          `SELECT 1 FROM items i WHERE ${visibleProduct} AND i.unit_price>0
+            AND COALESCE(i.shop_availability_type,'AUTO') <> 'MAKE_TO_ORDER'
+            AND (TRIM(i.name)=? COLLATE NOCASE OR i.item_code=? COLLATE NOCASE OR i.id=?) LIMIT 1`
+        ).get(item_name.trim(),item_name.trim(),item_name.trim())) {
+          return res.status(400).json({error:"Produk ini ada di katalog. Gunakan keranjang atau isi catatan untuk permintaan khusus."});
         }
         const finalItemName =
           bundle?.name || resolvedItem?.name || item_name || "Paket Material Beton & Fabrikasi Proyek";
@@ -677,17 +683,9 @@ export const hrRouter = Router();
               cleanCompany,
               cleanEmail || null,
               cleanPhone || null,
-              dpp,
-              JSON.stringify([
-                {
-                  item_id: resolvedItem?.id || item_id || null,
-                  name: finalItemName,
-                  qty: requestedQty,
-                  uom: finalUom,
-                  unit_price: basePrice,
-                },
-              ]),
-              `Permintaan Penawaran Proyek (RFQ) dari ${source_module || "Portal Publik"} untuk lokasi ${cleanLocation}. Otomatis terkonversi ke ${quotationNumber}.`,
+              0,
+              "[]",
+              `Inquiry ${quotationNumber}: ${finalItemName} · ${requestedQty} ${finalUom} · ${cleanLocation}.`,
               nowIso,
               nowIso,
             );
@@ -816,6 +814,9 @@ export const hrRouter = Router();
           .prepare("SELECT content_json FROM cms_settings WHERE page = ?")
           .get(pageKey) as any;
         const content = existingCms?.content_json ? JSON.parse(existingCms.content_json) : {};
+        if (pageKey === "shop" && req.query.view === "highlights") {
+          return res.json({ home_messages: mergeShopCms(content).home_messages });
+        }
         if (pageKey === "shop" && req.query.view === "bundles") {
           const { show_bundles, bundles } = mergeShopCms(content);
           return res.json({ show_bundles, bundles: show_bundles ? bundles : [] });

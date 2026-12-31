@@ -416,6 +416,10 @@ function findLegacyPotentialCustomer(
   return null;
 }
 
+export function cartVersion(snapshot: unknown[]) {
+  return crypto.createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+}
+
 export function buildCustomerSessionPayload(shopCustomer: any, leadRow: any) {
   let parsedCart: any[] = [];
   try {
@@ -451,6 +455,7 @@ export function buildCustomerSessionPayload(shopCustomer: any, leadRow: any) {
     profiling_consent: shopCustomer.profiling_consent === 1,
     marketing_consent: shopCustomer.marketing_consent === 1,
     cart_snapshot: parsedCart,
+    cart_version: cartVersion(parsedCart),
   };
 }
 

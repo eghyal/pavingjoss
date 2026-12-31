@@ -75,40 +75,6 @@ html:has(.shop-tour[open]) {
   }
 }
 
-.shop-mark {
-  display: grid;
-  place-content: center;
-  width: 32px;
-  height: 32px;
-  overflow: hidden;
-  background: #cb100d;
-  border-radius: 8px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .shop-mark path {
-    transform-box: fill-box;
-    animation: pj-draw 0.55s ease-in-out both;
-  }
-  .shop-mark path + path {
-    animation: pj-rise 0.55s 0.2s ease-in-out both;
-  }
-  @keyframes pj-draw {
-    from {
-      clip-path: inset(0 0 100% 0);
-    }
-    to {
-      clip-path: inset(0);
-    }
-  }
-  @keyframes pj-rise {
-    from {
-      clip-path: inset(100% 0 0 0);
-    }
-    to {
-      clip-path: inset(0);
-    }
-  }
-}
 @media (max-height: 460px) {
   .shop-tour > div:last-child {
     top: auto;

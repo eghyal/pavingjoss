@@ -1,4 +1,7 @@
 export interface ShopProduct {
+  is_active?: boolean | number;
+  is_published_shop?: boolean | number;
+  deleted_at?: string | null;
   rating?:number|null;
   review_count?:number;
   id: string;
